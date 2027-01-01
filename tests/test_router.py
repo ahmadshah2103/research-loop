@@ -175,9 +175,10 @@ def test_403_then_all_keys_disabled_raises(clock: FakeClock) -> None:
 
 
 def test_5xx_transient_switches_key(clock: FakeClock) -> None:
+    unavailable = (503, {"error": {"message": "unavailable"}}, {"Retry-After": "3"})
     handler, calls = _gemini_handler(
         {
-            GEMINI_A: [(503, {"error": {"message": "unavailable"}}, {"Retry-After": "3"})],
+            GEMINI_A: [unavailable, unavailable, unavailable],
             GEMINI_B: [(200, gemini_success("recovered"), None)],
         }
     )
@@ -187,10 +188,11 @@ def test_5xx_transient_switches_key(clock: FakeClock) -> None:
         clients={"gemini": mock_client(handler)},
         clock_fn=clock.time,
         sleep_fn=clock.sleep,
+        jitter_fn=lambda delay: delay,
     )
     response = router.complete(LLMRequest(prompt="discover"))
     assert response.text == "recovered"
-    assert calls == [GEMINI_A, GEMINI_B]
+    assert calls == [GEMINI_A, GEMINI_A, GEMINI_A, GEMINI_B]
 
 
 def test_all_keys_daily_quota_sleeps_until_utc_midnight(clock: FakeClock) -> None:

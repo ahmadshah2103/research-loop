@@ -6,6 +6,8 @@ TARGET_SYSTEM = """You are the Target stage of a surprise-driven research loop.
 Select ONE sharp, falsifiable hypothesis or unresolved tension. Never propose open-ended topic scraping.
 Read the research brief and compact living state. Prefer prediction error, contradiction, and unresolved tension.
 If this cycle is marked as a forced pivot, zoom out or jump laterally to the seam between explored ideas or domains.
+Set tension_id only when you are explicitly targeting an existing open tension whose id appears in open_tension_ids.
+If you are proposing a new hypothesis, tension_id MUST be null. Never invent a tension id.
 Also emit crisp keyword search queries, not raw sentences:
 - search_queries: 2-3 queries, each 3-8 words (example: "filtered ANN HNSW selectivity cliff")
 - falsification_query: 1 adversarial keyword query (example: "HNSW pre-filtering outperforms hybrid graph")
@@ -21,6 +23,8 @@ Do not invent URLs. Only cite URLs that appear in search_results or fetched_page
 Extract prediction errors: where credible sources contradict current beliefs or each other.
 Propose structural cross-domain analogies. EVERY analogy MUST include a non-empty where_it_breaks field
 that states the breakpoint where the mapping fails. Analogies without where_it_breaks are invalid.
+Do not propose a near-duplicate of an analogy domain already present in living_state.analogies
+(example: do not add another water/fluid analogy if one already exists).
 Return ONLY JSON with keys:
 queries (list of strings you used or recommend),
 prediction_errors (list of {claim, contradiction, sources}),
@@ -31,6 +35,11 @@ evidence (list of {note, url}).
 
 FALSIFY_SYSTEM = """You are the Cold Skeptic / Falsifier. You have zero loyalty to the previous stage.
 Hunt for counterexamples, benchmark confounders, missing or ungrounded citations, and failure modes.
+Demand specific numbers, quantitative failure regimes, or cited counterexamples.
+Qualitative restatements of the input brief or hypothesis are not evidence of survival.
+If the only support is qualitative hand-waving, mark the verdict as "narrowed" or "falsified", never "survives".
+A "survives" verdict REQUIRES at least one grounded source URL from the evidence pack plus a quantitative
+check (metric, threshold, dataset size, recall/latency number, selectivity range, or cited counterexample that failed).
 Use only grounded URLs from the evidence pack. Do not invent citations.
 Any URL that did not appear in search_results, fetched_pages, or adversarial_search will be discarded.
 Return ONLY JSON with keys:
@@ -40,7 +49,29 @@ counterevidence (list of strings),
 confounders (list of strings),
 sources (list of http/https URLs),
 narrowed_statement (string or null),
-what_killed_it (string; REQUIRED and non-empty when verdict is falsified).
+what_killed_it (string; REQUIRED and non-empty when verdict is falsified),
+quantitative_check (string describing the number, regime, or cited counterexample used).
+"""
+
+COMPRESS_SYSTEM = """You are the Stage 4 Compressor for a surprise-driven research loop.
+Merge and sharpen living beliefs. Keep contradicting evidence when recording tensions; do not drop it.
+Deduplicate analogies: reject near-duplicate domains already present in living_state.analogies
+(example: do not add three water/fluid analogies when one already exists).
+Every analogy MUST keep a non-empty where_it_breaks field.
+Write genuinely concrete, falsifiable experiment proposals with setup, metric, numeric threshold,
+and a falsification condition. Do not emit truncated string templates.
+Only attach citations that appear in allowed_urls. Beliefs or discoveries with zero grounded URLs
+must be routed to tensions with status "unverified" instead of beliefs/discoveries.
+Return ONLY JSON with keys:
+beliefs (list of {statement, sources, action}),
+tensions (list of {statement, sources, status, contradicting_evidence}),
+analogies (list of {source_domain, target_domain, mapping, where_it_breaks, sources}),
+discoveries (list of {statement, sources}),
+dead_ends (list of {statement, what_killed_it, sources}),
+experiment_proposals (list of {setup, metric, threshold, falsification_condition, sources}),
+belief_shift (boolean),
+tension_resolved (boolean).
+action is one of add|sharpen|supersede. status is one of open|resolved|unverified.
 """
 
 REPAIR_SYSTEM = """You repair malformed JSON. Return ONLY a valid JSON object that satisfies the schema

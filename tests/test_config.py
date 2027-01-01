@@ -127,10 +127,10 @@ providers:
     assert config.providers[0].rpd_reset == "pacific_midnight"
 
 
-def test_gemini_env_defaults_use_25_flash_and_pacific_midnight() -> None:
+def test_gemini_env_defaults_use_35_flash_lite_and_pacific_midnight() -> None:
     config = load_config(environ={"GEMINI_API_KEYS": "g1-aaaa1111"})
     gemini = config.providers[0]
-    assert gemini.model == "gemini-2.5-flash"
+    assert gemini.model == "gemini-3.5-flash-lite"
     assert gemini.rpd_reset == "pacific_midnight"
 
 
@@ -155,7 +155,7 @@ def test_example_yaml_gemini_uses_pacific_midnight(tmp_path: Path) -> None:
         },
     )
     gemini = next(p for p in config.providers if p.type == "gemini")
-    assert gemini.model == "gemini-2.5-flash"
+    assert gemini.model == "gemini-3.5-flash-lite"
     assert gemini.rpd_reset == "pacific_midnight"
     assert config.state.caps["beliefs"].max_items == 20
     assert config.state.caps["analogies"].max_bytes == 4096

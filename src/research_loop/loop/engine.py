@@ -13,7 +13,9 @@ from research_loop.config.models import LoopConfig
 from research_loop.loop.compress import (
     CompressResult,
     compress_cycle,
+    deterministic_compress_plan,
     living_snapshot,
+    merge_llm_plan_with_stage_defaults,
     open_tensions,
 )
 from research_loop.loop.grounding import (
@@ -25,6 +27,7 @@ from research_loop.loop.grounding import (
 )
 from research_loop.loop.jsonutil import JSONParseError, extract_json_object
 from research_loop.loop.prompts import (
+    COMPRESS_SYSTEM,
     EXPLORE_SYSTEM,
     FALSIFY_SYSTEM,
     REPAIR_SYSTEM,
@@ -32,6 +35,7 @@ from research_loop.loop.prompts import (
 )
 from research_loop.loop.schemas import (
     AnalogySchemaError,
+    CompressOutput,
     ExploreOutput,
     FalsifyOutput,
     TargetOutput,
@@ -171,10 +175,14 @@ class CognitiveLoop:
                     f"dry_cycles={checkpoint.dry_cycles} reached threshold "
                     f"{self.loop_config.dry_cycle_threshold}"
                 )
-        if not target.tension_id and tensions and not force_pivot:
-            target.tension_id = tensions[0].id
+        open_ids = {entry.id for entry in tensions}
+        if target.tension_id and target.tension_id not in open_ids:
+            target.tension_id = None
         if target.tension_id:
             checkpoint.active_tension_id = target.tension_id
+            self.store.save_checkpoint(checkpoint)
+        elif not force_pivot:
+            checkpoint.active_tension_id = None
             self.store.save_checkpoint(checkpoint)
         return target
 
@@ -185,6 +193,7 @@ class CognitiveLoop:
         fetched = self._fetch_top(evidence_pack)
         user = {
             "target": target.to_dict(),
+            "living_state": living_snapshot(self.store),
             "search_results": evidence_pack,
             "fetched_pages": fetched,
             "query_budget_remaining": self.search.remaining,
@@ -216,6 +225,11 @@ class CognitiveLoop:
             "target": target.to_dict(),
             "explore": explore.to_dict(),
             "adversarial_search": adversarial_hits,
+            "instruction": (
+                "Demand specific numbers, quantitative failure regimes, or cited counterexamples. "
+                "Qualitative restatements of the brief are not survival. "
+                "A survives verdict requires at least one grounded source URL."
+            ),
         }
         data = self._complete_json(
             FALSIFY_SYSTEM,
@@ -235,6 +249,7 @@ class CognitiveLoop:
         falsify: FalsifyOutput,
     ) -> CompressResult:
         allowed = self._allowed_urls(explore, falsify)
+        compressed = self._stage_compress_llm(target, explore, falsify, allowed)
         result = compress_cycle(
             self.store,
             target=target,
@@ -242,6 +257,7 @@ class CognitiveLoop:
             falsify=falsify,
             dry_cycles=checkpoint.dry_cycles,
             allowed_urls=allowed,
+            compressed=compressed,
         )
         checkpoint = self.store.load_checkpoint()
         checkpoint.cycle_number += 1
@@ -251,6 +267,8 @@ class CognitiveLoop:
         checkpoint.metadata["last_verdict"] = falsify.verdict
         checkpoint.metadata["last_target"] = target.statement
         checkpoint.metadata["last_pivot"] = target.is_pivot
+        if result.experiment_proposals:
+            checkpoint.metadata["experiment_proposals"] = list(result.experiment_proposals)
         prior = list(checkpoint.metadata.get("grounded_urls") or [])
         merged = []
         seen: set[str] = set()
@@ -269,7 +287,7 @@ class CognitiveLoop:
             checkpoint.metadata["dropped_urls"] = dropped
         checkpoint.bump_daily(calls=self.llm_calls, cycles=1)
         self.llm_calls = 0
-        if falsify.verdict == "falsified":
+        if falsify.verdict == "falsified" or result.tension_resolved:
             checkpoint.active_tension_id = None
         self.store.save_checkpoint(checkpoint)
         if self.persist_router is not None:
@@ -285,6 +303,7 @@ class CognitiveLoop:
         *,
         required: tuple[str, ...],
         analogy_required: bool = False,
+        compress_required: bool = False,
         stage: str = "target",
     ) -> dict[str, Any]:
         prompt = json.dumps(user, ensure_ascii=False, indent=2)
@@ -329,12 +348,50 @@ class CognitiveLoop:
                         raise JSONParseError(f"Missing required field {field}")
                 if analogy_required:
                     ExploreOutput.from_dict({**data, "search_results": [], "fetched_pages": []})
+                if compress_required:
+                    CompressOutput.from_dict(data)
                 return data
             except (JSONParseError, AnalogySchemaError) as exc:
                 last_error = exc
                 logger.info("JSON parse/repair attempt %s failed: %s", attempt + 1, exc)
                 continue
         raise JSONParseError(f"LLM JSON remained invalid after retries: {last_error}")
+
+    def _stage_compress_llm(
+        self,
+        target: TargetOutput,
+        explore: ExploreOutput,
+        falsify: FalsifyOutput,
+        allowed: set[str],
+    ) -> CompressOutput | None:
+        fallback = deterministic_compress_plan(
+            self.store, target=target, explore=explore, falsify=falsify
+        )
+        user = {
+            "target": target.to_dict(),
+            "explore": explore.to_dict(),
+            "falsify": falsify.to_dict(),
+            "living_state": living_snapshot(self.store),
+            "allowed_urls": sorted(allowed),
+            "instruction": (
+                "Merge and sharpen beliefs, keep contradicting evidence on tensions, "
+                "reject near-duplicate analogy domains, and emit concrete experiment proposals."
+            ),
+        }
+        try:
+            data = self._complete_json(
+                COMPRESS_SYSTEM,
+                user,
+                required=(),
+                analogy_required=False,
+                compress_required=True,
+                stage="compress",
+            )
+            plan = CompressOutput.from_dict(data)
+        except (JSONParseError, AnalogySchemaError, TypeError, ValueError) as exc:
+            logger.info("Compress LLM output failed validation; using deterministic fallback: %s", exc)
+            return None
+        return merge_llm_plan_with_stage_defaults(plan, fallback)
 
     def _run_searches(self, queries: list[str]) -> list[dict[str, Any]]:
         pack: list[dict[str, Any]] = []

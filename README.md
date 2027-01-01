@@ -36,7 +36,7 @@ Search still works with **zero search API keys** via arXiv, OpenAlex, and DuckDu
 | Variable | Purpose |
 | --- | --- |
 | `GEMINI_API_KEYS` | Comma-separated Gemini keys. Free-tier multi-key rotation is the default path. |
-| `GEMINI_MODEL` | Optional. Defaults to `gemini-2.5-flash`. |
+| `GEMINI_MODEL` | Optional. Defaults to `gemini-3.5-flash-lite`. |
 | `CONTEXT_DEV_API_KEY` | Optional Context.dev grounded web search. |
 | `OPENAI_API_KEYS` / `OPENAI_COMPAT_API_KEYS` | Optional OpenAI-compatible fallback. |
 | `OPENAI_BASE_URL`, `OPENAI_MODEL` | Fallback provider endpoint and model. |
@@ -44,7 +44,9 @@ Search still works with **zero search API keys** via arXiv, OpenAlex, and DuckDu
 | `OPENALEX_MAILTO` | Optional email for the OpenAlex polite pool. |
 | `RESEARCH_LOOP_CONFIG` | Optional path to YAML config. |
 
-Without `CONTEXT_DEV_API_KEY`, the search router uses arXiv first, then the open-web fallback (DuckDuckGo HTML/lite → OpenAlex → Wikipedia). DuckDuckGo sometimes answers cloud IPs with HTTP 202/403 challenge pages; that miss is ignored and OpenAlex still runs.
+Without `CONTEXT_DEV_API_KEY`, the search router still queries arXiv and the open-web adapters (DuckDuckGo HTML/lite → OpenAlex → Wikipedia). Default `search.mode` is `merge`: results from academic and web adapters are canonical-URL deduped and interleaved so one source cannot crowd out the others. Set `mode: fallback` to restore first-hit routing. DuckDuckGo sometimes answers cloud IPs with HTTP 202/403 challenge pages; that miss is ignored and OpenAlex still runs.
+
+On repeated Gemini HTTP 503 / transient errors the router retries with exponential backoff (base 5s, cap 60s, optional jitter) up to `max_transient_retries` (default 3), then cools that key down and fails over to the next healthy key or provider.
 
 YAML `${ENV_VAR}` interpolation is supported. See [`config.example.yaml`](config.example.yaml) and [`examples/filtered-ann/config.example.yaml`](examples/filtered-ann/config.example.yaml).
 
@@ -109,7 +111,8 @@ The smoke run queries live arXiv, OpenAlex, and DuckDuckGo with short Filtered A
 3. **Aggressive compression (Day 30 = Day 1).** Hard item and byte caps on living files; overflow moves to `archive/`.
 4. **Dry-vein / stagnation breaker.** After 3 dry cycles the next Target stage is a forced zoom-out or lateral pivot.
 5. **Resilient 24/7 routing.** Rotate keys, fall back across providers, isolate revoked keys, and sleep until the earliest refill window.
-6. **Ground every claim.** Search results and dossier citations carry verified `http`/`https` URLs.
+6. **Ground every claim.** Search results and dossier citations carry verified `http`/`https` URLs. Beliefs and discoveries with zero grounded URLs stay in `tensions.md` as unverified.
+7. **Compress with a separate LLM pass.** Stage 4 merges beliefs, drops near-duplicate analogies, and writes concrete experiment proposals, with a deterministic fallback if the compressor JSON is invalid.
 
 ## Components
 
@@ -123,11 +126,11 @@ Atomic `state.json` checkpoints, five living markdown files, archive overflow, a
 
 ### Grounded search (`research_loop.search`)
 
-Context.dev (optional), arXiv Atom API with AND-token queries, DuckDuckGo / OpenAlex / Wikipedia fallback, URL fetcher, canonical dedupe, and a per-cycle query budget.
+Context.dev (optional), arXiv Atom API with AND-token queries, DuckDuckGo / OpenAlex / Wikipedia fallback, URL fetcher, canonical dedupe, merge or fallback routing, and a per-cycle query budget.
 
 ### 4-stage cognitive loop (`research_loop.loop`)
 
-Target → Explore → Falsify → Compress, with per-stage temperatures, keyword `search_queries`, mandatory `where_it_breaks`, and a code-level URL grounding filter.
+Target → Explore → Falsify → Compress, with per-stage temperatures, keyword `search_queries`, mandatory `where_it_breaks`, quantitative Stage 3 falsification, an LLM compressor, a hard citation gate, and a code-level URL grounding filter.
 
 ### CLI
 

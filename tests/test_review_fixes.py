@@ -124,6 +124,7 @@ def test_per_stage_temperatures_are_passed_to_llm(tmp_path: Path) -> None:
     assert by_stage["target"] == [0.3]
     assert by_stage["explore"] == [0.7]
     assert by_stage["falsify"] == [0.1]
+    assert by_stage["compress"] == [0.1]
     assert repair_temps == [0.0]
 
 

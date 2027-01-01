@@ -31,7 +31,7 @@ STARTER_CONFIG = """# Starter config written by `research-loop init`.
 providers:
   - name: gemini
     type: gemini
-    model: gemini-2.5-flash
+    model: gemini-3.5-flash-lite
     api_keys:
       - ${GEMINI_API_KEYS}
     rpm: 15
@@ -40,6 +40,7 @@ providers:
 
 search:
   adapters: [context_dev, arxiv, open_web]
+  mode: merge
   max_queries_per_cycle: 3
   max_results_per_query: 5
   fetch_top_pages: 2
@@ -57,7 +58,7 @@ loop:
     target: 0.3
     explore: 0.7
     falsify: 0.1
-    compress: 0.2
+    compress: 0.1
     repair: 0.0
 
 state:
@@ -71,6 +72,10 @@ state:
 router:
   default_cooldown_seconds: 60
   transient_cooldown_seconds: 5
+  max_transient_retries: 3
+  transient_backoff_base_seconds: 5
+  transient_backoff_cap_seconds: 60
+  transient_failover_cooldown_seconds: 60
 """
 
 
