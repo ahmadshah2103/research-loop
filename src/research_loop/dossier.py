@@ -76,8 +76,12 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
         for entry in surviving:
             breaks = entry.metadata.get("where_it_breaks") or _extract_breaks(entry.content)
             content, _ = strip_ungrounded_urls(entry.content.strip(), allowed)
-            lines.append(f"- `{entry.id}` {content}")
+            mapping = _analogy_mapping_text(content)
+            lines.append(f"- `{entry.id}` {mapping}")
             lines.append(f"  - where_it_breaks: {breaks or '(missing)'}")
+            sources = _entry_sources(entry, allowed)
+            if sources:
+                lines.append(f"  - sources: {_format_inline_citations(sources)}")
         lines.append("")
     else:
         lines.extend(["_(none)_", ""])
@@ -85,13 +89,12 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
     if dead_ends:
         for entry in dead_ends:
             killed = entry.metadata.get("what_killed_it") or _extract_killed(entry.content)
-            raw_sources = entry.metadata.get("sources") or extract_http_urls(entry.content)
-            sources, _ = filter_url_list([str(s) for s in raw_sources], allowed)
+            sources = _entry_sources(entry, allowed)
             content, _ = strip_ungrounded_urls(entry.content.strip(), allowed)
             lines.append(f"- `{entry.id}` {content}")
             lines.append(f"  - what killed it: {killed or '(unspecified)'}")
             if sources:
-                lines.append(f"  - sources: {', '.join(sources)}")
+                lines.append(f"  - sources: {_format_inline_citations(sources)}")
         lines.append("")
     else:
         lines.extend(["_(none)_", ""])
@@ -99,11 +102,16 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
     open_tensions = [
         entry
         for entry in tensions
-        if str(entry.metadata.get("status") or "open").lower() in {"", "open", "active"}
+        if str(entry.metadata.get("status") or "open").lower()
+        in {"", "open", "active", "unverified"}
     ]
     lines.extend(_render_entries(open_tensions, allowed) or ["_(none)_", ""])
     lines.extend(["## Concrete experiment proposals", ""])
-    proposals = _experiment_proposals(discoveries, open_tensions)
+    proposals = _experiment_proposals(
+        discoveries,
+        open_tensions,
+        stored=checkpoint.metadata.get("experiment_proposals"),
+    )
     if proposals:
         for item in proposals:
             lines.append(f"- {item}")
@@ -131,9 +139,44 @@ def _render_entries(entries: list[Entry], allowed: set[str]) -> list[str]:
         status = entry.metadata.get("status") or ""
         suffix = f" ({status})" if status else ""
         content, _ = strip_ungrounded_urls(entry.content.strip(), allowed)
-        lines.append(f"- `{entry.id}`{suffix} {content}")
+        sources = _entry_sources(entry, allowed)
+        citation = f" {_format_inline_citations(sources)}" if sources else ""
+        lines.append(f"- `{entry.id}`{suffix} {content}{citation}")
     lines.append("")
     return lines
+
+
+def _entry_sources(entry: Entry, allowed: set[str]) -> list[str]:
+    raw_sources = entry.metadata.get("sources") or []
+    blobs: list[str] = []
+    if isinstance(raw_sources, list):
+        blobs.extend(str(item) for item in raw_sources)
+    elif raw_sources:
+        blobs.append(str(raw_sources))
+    blobs.append(entry.content)
+    kept: list[str] = []
+    seen: set[str] = set()
+    for blob in blobs:
+        urls, _ = filter_url_list(extract_http_urls(blob) or ([blob] if blob.startswith("http") else []), allowed)
+        for url in urls:
+            if url not in seen:
+                seen.add(url)
+                kept.append(url)
+    return kept
+
+
+def _format_inline_citations(urls: list[str]) -> str:
+    return " ".join(f"[{url}]({url})" for url in urls)
+
+
+def _analogy_mapping_text(content: str) -> str:
+    lines = [
+        line
+        for line in content.splitlines()
+        if "where_it_breaks" not in line.lower()
+    ]
+    text = "\n".join(line for line in lines if line.strip()).strip()
+    return text or content
 
 
 def _citation_index(entries: list[Entry], allowed: set[str]) -> list[str]:
@@ -168,17 +211,47 @@ def _dossier_allowed_urls(store: StateStore, grounded: object) -> set[str]:
     return collect_living_urls(store)
 
 
-def _experiment_proposals(discoveries: list[Entry], tensions: list[Entry]) -> list[str]:
+def _experiment_proposals(
+    discoveries: list[Entry],
+    tensions: list[Entry],
+    *,
+    stored: object = None,
+) -> list[str]:
     proposals: list[str] = []
+    if isinstance(stored, list):
+        for item in stored:
+            if isinstance(item, dict):
+                setup = str(item.get("setup") or "").strip()
+                metric = str(item.get("metric") or "").strip()
+                threshold = str(item.get("threshold") or "").strip()
+                falsify = str(item.get("falsification_condition") or "").strip()
+                if setup and metric and threshold and falsify:
+                    sources = item.get("sources") or []
+                    cite = ""
+                    if isinstance(sources, list) and sources:
+                        cite = " Sources: " + ", ".join(str(url) for url in sources)
+                    proposals.append(
+                        f"Setup: {setup} Metric: {metric} Threshold: {threshold} "
+                        f"Falsify if: {falsify}.{cite}"
+                    )
+            elif str(item).strip():
+                proposals.append(str(item).strip())
+        if proposals:
+            return proposals[:12]
     for entry in discoveries:
+        first = entry.content.strip().splitlines()[0][:180]
         proposals.append(
-            f"Test the surviving claim `{entry.id}` with a measurement that could falsify it: "
-            f"{entry.content.strip().splitlines()[0][:180]}"
+            f"Setup: hold the protocol fixed and intervene on `{entry.id}` ({first}). "
+            "Metric: primary outcome on a held-out split. Threshold: >=10% change vs control. "
+            "Falsify if: the predicted effect is absent or reversed."
         )
     for entry in tensions:
+        first = entry.content.strip().splitlines()[0][:180]
         proposals.append(
-            f"Design a discriminating observation for open tension `{entry.id}`: "
-            f"{entry.content.strip().splitlines()[0][:180]}"
+            f"Setup: design a discriminating observation for `{entry.id}` ({first}). "
+            "Metric: signed prediction error against the open tension. Threshold: a pre-registered "
+            "numeric gap that would decide the tension. Falsify if: the observation matches the "
+            "currently favored belief instead of the predicted break."
         )
     return proposals[:12]
 

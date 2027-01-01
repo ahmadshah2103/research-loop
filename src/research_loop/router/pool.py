@@ -27,6 +27,7 @@ class KeyState:
     rpd_timestamps: deque[float] = field(default_factory=deque)
     daily_count: int = 0
     daily_date: str | None = None
+    consecutive_transient: int = 0
 
     @property
     def key_id(self) -> str:

@@ -63,9 +63,24 @@ class RouterConfig:
     default_cooldown_seconds: float = 60.0
     transient_cooldown_seconds: float = 5.0
     max_wait_seconds: float | None = None
+    max_transient_retries: int = 3
+    transient_backoff_base_seconds: float = 5.0
+    transient_backoff_cap_seconds: float = 60.0
+    transient_failover_cooldown_seconds: float = 60.0
+
+    def __post_init__(self) -> None:
+        if self.max_transient_retries < 1:
+            raise ValueError("max_transient_retries must be >= 1")
+        if self.transient_backoff_base_seconds < 0:
+            raise ValueError("transient_backoff_base_seconds must be >= 0")
+        if self.transient_backoff_cap_seconds < 0:
+            raise ValueError("transient_backoff_cap_seconds must be >= 0")
+        if self.transient_failover_cooldown_seconds < 0:
+            raise ValueError("transient_failover_cooldown_seconds must be >= 0")
 
 
 DEFAULT_SEARCH_ADAPTERS = ("context_dev", "arxiv", "open_web")
+SearchMode = Literal["merge", "fallback"]
 
 
 @dataclass
@@ -93,6 +108,7 @@ class SearchConfig:
     context_dev_base_url: str = "https://api.context.dev/v1"
     user_agent: str = "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)"
     max_retry_wait_seconds: float = 5.0
+    mode: SearchMode | str = "merge"
 
     def __post_init__(self) -> None:
         if self.max_queries_per_cycle < 1:
@@ -103,10 +119,23 @@ class SearchConfig:
             raise ValueError("fetch_top_pages must be >= 0")
         if self.max_fetch_bytes < 1:
             raise ValueError("max_fetch_bytes must be >= 1")
+        mode = str(self.mode or "merge").strip().lower()
+        if mode not in {"merge", "fallback"}:
+            raise ValueError("search.mode must be 'merge' or 'fallback'")
+        self.mode = mode
+
+    def resolved_mode(self, adapter_count: int | None = None) -> str:
+        """Return merge when multiple adapters are configured unless fallback is explicit."""
+        count = len(self.adapters) if adapter_count is None else adapter_count
+        if self.mode == "fallback":
+            return "fallback"
+        if count <= 1:
+            return "fallback"
+        return "merge"
 
     def __repr__(self) -> str:
         return (
-            f"SearchConfig(adapters={self.adapters!r}, "
+            f"SearchConfig(adapters={self.adapters!r}, mode={self.mode!r}, "
             f"max_queries_per_cycle={self.max_queries_per_cycle!r}, "
             f"max_results_per_query={self.max_results_per_query!r}, "
             f"context_dev_api_key={mask_secret(self.context_dev_api_key)!r})"
@@ -117,7 +146,7 @@ DEFAULT_STAGE_TEMPERATURES = {
     "target": 0.3,
     "explore": 0.7,
     "falsify": 0.1,
-    "compress": 0.2,
+    "compress": 0.1,
     "repair": 0.0,
 }
 

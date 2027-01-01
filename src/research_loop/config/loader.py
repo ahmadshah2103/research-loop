@@ -106,7 +106,7 @@ def _provider_from_mapping(raw: dict[str, Any], index: int) -> ProviderConfig:
         reset = "pacific_midnight"
     else:
         reset = "utc_midnight"
-    default_model = "gemini-2.5-flash" if typed == "gemini" else ""
+    default_model = "gemini-3.5-flash-lite" if typed == "gemini" else ""
     return ProviderConfig(
         name=name,
         type=typed,
@@ -131,7 +131,7 @@ def _providers_from_env(environ: dict[str, str]) -> list[ProviderConfig]:
                 name="gemini",
                 type="gemini",
                 api_keys=gemini_keys,
-                model=environ.get("GEMINI_MODEL") or "gemini-2.5-flash",
+                model=environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite",
                 priority=0,
                 rpm=_optional_int(environ.get("GEMINI_RPM")),
                 rpd=_optional_int(environ.get("GEMINI_RPD")),
@@ -234,11 +234,24 @@ def load_config(
     if not isinstance(router_raw, dict):
         raise ConfigError("router must be a mapping")
     max_wait = router_raw.get("max_wait_seconds")
-    router = RouterConfig(
-        default_cooldown_seconds=float(router_raw.get("default_cooldown_seconds", 60)),
-        transient_cooldown_seconds=float(router_raw.get("transient_cooldown_seconds", 5)),
-        max_wait_seconds=float(max_wait) if max_wait is not None else None,
-    )
+    try:
+        router = RouterConfig(
+            default_cooldown_seconds=float(router_raw.get("default_cooldown_seconds", 60)),
+            transient_cooldown_seconds=float(router_raw.get("transient_cooldown_seconds", 5)),
+            max_wait_seconds=float(max_wait) if max_wait is not None else None,
+            max_transient_retries=int(router_raw.get("max_transient_retries", 3)),
+            transient_backoff_base_seconds=float(
+                router_raw.get("transient_backoff_base_seconds", 5)
+            ),
+            transient_backoff_cap_seconds=float(
+                router_raw.get("transient_backoff_cap_seconds", 60)
+            ),
+            transient_failover_cooldown_seconds=float(
+                router_raw.get("transient_failover_cooldown_seconds", 60)
+            ),
+        )
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
     state_raw = raw.get("state") or {}
     if not isinstance(state_raw, dict):
@@ -299,6 +312,7 @@ def _parse_search(raw: Any, env: dict[str, str]) -> SearchConfig:
                 or "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)"
             ),
             max_retry_wait_seconds=float(data.get("max_retry_wait_seconds", 5.0)),
+            mode=str(data.get("mode") or "merge"),
         )
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc

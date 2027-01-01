@@ -1,4 +1,4 @@
-"""Composite search manager: fallback, URL dedupe, and per-cycle query budget."""
+"""Composite search manager: merge/fallback, URL dedupe, and per-cycle query budget."""
 
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ from research_loop.search.urls import canonicalize_url
 
 logger = logging.getLogger(__name__)
 
+VALID_SEARCH_MODES = ("merge", "fallback")
+
 
 class SearchRouter:
     """Route queries across configured adapters without exceeding the cycle budget."""
@@ -34,6 +36,7 @@ class SearchRouter:
         max_queries_per_cycle: int = 3,
         max_results_per_query: int = 5,
         fetcher: UrlFetcher | None = None,
+        mode: str | None = None,
     ) -> None:
         if max_queries_per_cycle < 1:
             raise ValueError("max_queries_per_cycle must be >= 1")
@@ -41,6 +44,7 @@ class SearchRouter:
         self.max_queries_per_cycle = max_queries_per_cycle
         self.max_results_per_query = max_results_per_query
         self.fetcher = fetcher
+        self.mode = _resolve_mode(mode, len(self.adapters))
         self.queries_used = 0
         self.history: list[dict[str, Any]] = []
 
@@ -63,36 +67,16 @@ class SearchRouter:
             )
         self.queries_used += 1
         cap = limit if limit is not None else self.max_results_per_query
-        collected: list[SearchResult] = []
-        errors: list[str] = []
-        for adapter in self.adapters:
-            try:
-                batch = adapter.search(text, limit=cap)
-            except SearchRateLimitError as exc:
-                errors.append(f"{adapter.name}: rate-limited ({exc.retry_after})")
-                logger.info("Search adapter %s rate-limited; falling back", adapter.name)
-                continue
-            except SearchAuthError as exc:
-                errors.append(f"{adapter.name}: auth ({exc})")
-                logger.info("Search adapter %s unauthorized; falling back", adapter.name)
-                continue
-            except SearchError as exc:
-                errors.append(f"{adapter.name}: {exc}")
-                logger.info("Search adapter %s failed; falling back: %s", adapter.name, exc)
-                continue
-            except Exception as exc:  # noqa: BLE001 — degrade instead of crashing a cycle
-                errors.append(f"{adapter.name}: {exc}")
-                logger.info("Search adapter %s crashed; falling back: %s", adapter.name, exc)
-                continue
-            collected.extend(batch or [])
-            if collected:
-                break
-        deduped = dedupe_results(collected)[:cap]
+        if self.mode == "merge":
+            deduped, errors = self._search_merge(text, cap)
+        else:
+            deduped, errors = self._search_fallback(text, cap)
         self.history.append(
             {
                 "query": text,
                 "results": [item.to_dict() for item in deduped],
                 "errors": errors,
+                "mode": self.mode,
             }
         )
         return deduped
@@ -110,6 +94,59 @@ class SearchRouter:
         if self.fetcher is not None:
             self.fetcher.close()
 
+    def _search_fallback(self, text: str, cap: int) -> tuple[list[SearchResult], list[str]]:
+        collected: list[SearchResult] = []
+        errors: list[str] = []
+        for adapter in self.adapters:
+            batch, error = _query_adapter(adapter, text, cap)
+            if error:
+                errors.append(error)
+                continue
+            collected.extend(batch)
+            if collected:
+                break
+        return dedupe_results(collected)[:cap], errors
+
+    def _search_merge(self, text: str, cap: int) -> tuple[list[SearchResult], list[str]]:
+        batches: list[list[SearchResult]] = []
+        errors: list[str] = []
+        for adapter in self.adapters:
+            batch, error = _query_adapter(adapter, text, cap)
+            if error:
+                errors.append(error)
+                continue
+            batches.append(dedupe_results(batch))
+        return interleave_results(batches, cap), errors
+
+
+def _query_adapter(
+    adapter: SearchAdapter, text: str, cap: int
+) -> tuple[list[SearchResult], str | None]:
+    try:
+        batch = adapter.search(text, limit=cap)
+        return list(batch or []), None
+    except SearchRateLimitError as exc:
+        logger.info("Search adapter %s rate-limited; continuing", adapter.name)
+        return [], f"{adapter.name}: rate-limited ({exc.retry_after})"
+    except SearchAuthError as exc:
+        logger.info("Search adapter %s unauthorized; continuing", adapter.name)
+        return [], f"{adapter.name}: auth ({exc})"
+    except SearchError as exc:
+        logger.info("Search adapter %s failed; continuing: %s", adapter.name, exc)
+        return [], f"{adapter.name}: {exc}"
+    except Exception as exc:  # noqa: BLE001 — degrade instead of crashing a cycle
+        logger.info("Search adapter %s crashed; continuing: %s", adapter.name, exc)
+        return [], f"{adapter.name}: {exc}"
+
+
+def _resolve_mode(mode: str | None, adapter_count: int) -> str:
+    if mode is None:
+        return "merge" if adapter_count > 1 else "fallback"
+    value = str(mode).strip().lower()
+    if value not in VALID_SEARCH_MODES:
+        raise ValueError("search mode must be 'merge' or 'fallback'")
+    return value
+
 
 def dedupe_results(results: list[SearchResult]) -> list[SearchResult]:
     seen: set[str] = set()
@@ -120,6 +157,31 @@ def dedupe_results(results: list[SearchResult]) -> list[SearchResult]:
             continue
         seen.add(key)
         out.append(item)
+    return out
+
+
+def interleave_results(batches: list[list[SearchResult]], cap: int) -> list[SearchResult]:
+    """Round-robin across adapters, dropping canonical URL duplicates, up to *cap*."""
+    seen: set[str] = set()
+    out: list[SearchResult] = []
+    index = 0
+    while len(out) < cap:
+        progressed = False
+        for batch in batches:
+            if index >= len(batch):
+                continue
+            progressed = True
+            item = batch[index]
+            key = canonicalize_url(item.url)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(item)
+            if len(out) >= cap:
+                return out
+        if not progressed:
+            break
+        index += 1
     return out
 
 
@@ -141,11 +203,13 @@ def build_search_router(
         user_agent=config.user_agent,
         client=client,
     )
+    mode = config.resolved_mode(len(adapters))
     return SearchRouter(
         adapters,
         max_queries_per_cycle=config.max_queries_per_cycle,
         max_results_per_query=config.max_results_per_query,
         fetcher=fetcher,
+        mode=mode,
     )
 
 

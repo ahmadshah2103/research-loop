@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import threading
 import time
 from collections.abc import Callable
@@ -37,6 +38,7 @@ logger = logging.getLogger(__name__)
 ClockFn = Callable[[], float]
 SleepFn = Callable[[float], None]
 WaitCallback = Callable[[float, float], None]
+JitterFn = Callable[[float], float]
 
 
 class KeyPoolRouter:
@@ -54,12 +56,17 @@ class KeyPoolRouter:
         on_wait: WaitCallback | None = None,
         max_wait_seconds: float | None = None,
         persist_path: str | Path | None = None,
+        jitter_fn: JitterFn | None = None,
+        random_fn: Callable[[], float] | None = None,
     ) -> None:
         self.config = config
         self.clock_fn: ClockFn = clock_fn or time.time
         self.sleep_fn: SleepFn = sleep_fn or time.sleep
+        self.jitter_fn = jitter_fn
+        self.random_fn = random_fn
         self.stop_event = stop_event
         self.on_wait = on_wait
+        self._retry_key: KeyState | None = None
         self.max_wait_seconds = (
             max_wait_seconds
             if max_wait_seconds is not None
@@ -92,7 +99,7 @@ class KeyPoolRouter:
                 raise AllKeysDisabledError(
                     "All API keys are permanently disabled (auth failures)"
                 )
-            key = self._pick_eligible()
+            key = self._pick_retry_or_eligible()
             if key is None:
                 self._wait_for_refill()
                 continue
@@ -109,10 +116,12 @@ class KeyPoolRouter:
                     redact_secrets(str(exc), self._secrets),
                 )
                 key.disable()
+                self._retry_key = None
                 self._persist_if_configured()
                 continue
             except RateLimitError as exc:
                 self._apply_rate_limit(key, exc)
+                self._retry_key = None
                 self._persist_if_configured()
                 logger.info(
                     "Key %s rate-limited (%s); switching. retry_after=%s",
@@ -122,22 +131,12 @@ class KeyPoolRouter:
                 )
                 continue
             except TransientError as exc:
-                cooldown = (
-                    exc.retry_after
-                    if exc.retry_after is not None
-                    else self.config.router.transient_cooldown_seconds
-                )
-                key.mark_cooldown(self.clock_fn() + max(0.0, cooldown))
-                self._persist_if_configured()
-                logger.info(
-                    "Transient error on key %s; cooling down %.2fs: %s",
-                    key.key_id,
-                    cooldown,
-                    redact_secrets(str(exc), self._secrets),
-                )
+                self._handle_transient(key, exc)
                 continue
             except ProviderError:
                 raise
+            key.consecutive_transient = 0
+            self._retry_key = None
             response.key_id = key.key_id
             self._persist_if_configured()
             return response
@@ -168,6 +167,7 @@ class KeyPoolRouter:
                     "rpd_count": key.rpd_count(now),
                     "eligible": key.is_eligible(now),
                     "next_eligible_at": key.next_eligible_at(now),
+                    "consecutive_transient": key.consecutive_transient,
                 }
             )
         return rows
@@ -258,6 +258,15 @@ class KeyPoolRouter:
             clock_fn=self.clock_fn,
         )
 
+    def _pick_retry_or_eligible(self) -> KeyState | None:
+        now = self.clock_fn()
+        retry = self._retry_key
+        if retry is not None:
+            self._retry_key = None
+            if retry.is_eligible(now):
+                return retry
+        return self._pick_eligible()
+
     def _pick_eligible(self) -> KeyState | None:
         now = self.clock_fn()
         for provider in self._providers:
@@ -292,6 +301,57 @@ class KeyPoolRouter:
             return
         delay = exc.retry_after if exc.retry_after is not None else default
         key.mark_cooldown(now + max(0.0, delay))
+
+    def _handle_transient(self, key: KeyState, exc: TransientError) -> None:
+        key.consecutive_transient += 1
+        max_retries = self.config.router.max_transient_retries
+        delay = self._transient_backoff_seconds(key.consecutive_transient, exc.retry_after)
+        if key.consecutive_transient < max_retries:
+            logger.info(
+                "Transient error on key %s (attempt %s/%s); backing off %.2fs: %s",
+                key.key_id,
+                key.consecutive_transient,
+                max_retries,
+                delay,
+                redact_secrets(str(exc), self._secrets),
+            )
+            self._sleep(delay)
+            self._retry_key = key
+            self._persist_if_configured()
+            return
+        cooldown = max(delay, self.config.router.transient_failover_cooldown_seconds)
+        if exc.retry_after is not None:
+            cooldown = max(cooldown, float(exc.retry_after))
+        key.mark_cooldown(self.clock_fn() + max(0.0, cooldown))
+        self._retry_key = None
+        self._persist_if_configured()
+        logger.info(
+            "Transient error on key %s exhausted %s retries; cooling down %.2fs and failing over: %s",
+            key.key_id,
+            max_retries,
+            cooldown,
+            redact_secrets(str(exc), self._secrets),
+        )
+
+    def _transient_backoff_seconds(
+        self, consecutive: int, retry_after: float | None
+    ) -> float:
+        base = self.config.router.transient_backoff_base_seconds
+        cap = self.config.router.transient_backoff_cap_seconds
+        exponent = max(0, consecutive - 1)
+        delay = min(cap, base * (2**exponent))
+        if retry_after is not None:
+            delay = max(delay, min(cap, float(retry_after)))
+        return self._apply_jitter(delay)
+
+    def _apply_jitter(self, delay: float) -> float:
+        if delay <= 0:
+            return 0.0
+        if self.jitter_fn is not None:
+            return max(0.0, float(self.jitter_fn(delay)))
+        draw = float(self.random_fn()) if self.random_fn is not None else random.random()
+        # Equal jitter: half the delay plus a random fraction of the other half.
+        return max(0.0, delay * (0.5 + 0.5 * draw))
 
     def _all_disabled(self) -> bool:
         return bool(self._keys) and all(k.disabled for k in self._keys)

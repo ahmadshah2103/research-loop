@@ -137,6 +137,7 @@ class FalsifyOutput:
     sources: list[str] = field(default_factory=list)
     narrowed_statement: str | None = None
     what_killed_it: str | None = None
+    quantitative_check: str | None = None
     search_results: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -148,6 +149,7 @@ class FalsifyOutput:
             "sources": list(self.sources),
             "narrowed_statement": self.narrowed_statement,
             "what_killed_it": self.what_killed_it,
+            "quantitative_check": self.quantitative_check,
             "search_results": list(self.search_results),
         }
 
@@ -173,8 +175,276 @@ class FalsifyOutput:
                 str(data["narrowed_statement"]).strip() if data.get("narrowed_statement") else None
             ),
             what_killed_it=str(what_killed).strip() if what_killed else None,
+            quantitative_check=(
+                str(data["quantitative_check"]).strip() if data.get("quantitative_check") else None
+            ),
             search_results=list(data.get("search_results") or []),
         )
+
+
+@dataclass
+class ExperimentProposal:
+    setup: str
+    metric: str
+    threshold: str
+    falsification_condition: str
+    sources: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "setup": self.setup,
+            "metric": self.metric,
+            "threshold": self.threshold,
+            "falsification_condition": self.falsification_condition,
+            "sources": list(self.sources),
+        }
+
+    def render(self) -> str:
+        cites = f" Sources: {', '.join(self.sources)}." if self.sources else ""
+        return (
+            f"Setup: {self.setup} Metric: {self.metric} "
+            f"Threshold: {self.threshold} Falsify if: {self.falsification_condition}.{cites}"
+        )
+
+
+@dataclass
+class CompressBelief:
+    statement: str
+    sources: list[str] = field(default_factory=list)
+    action: str = "add"
+
+
+@dataclass
+class CompressTension:
+    statement: str
+    sources: list[str] = field(default_factory=list)
+    status: str = "open"
+    contradicting_evidence: str = ""
+
+
+@dataclass
+class CompressDiscovery:
+    statement: str
+    sources: list[str] = field(default_factory=list)
+
+
+@dataclass
+class CompressDeadEnd:
+    statement: str
+    what_killed_it: str
+    sources: list[str] = field(default_factory=list)
+
+
+@dataclass
+class CompressAnalogy:
+    source_domain: str
+    target_domain: str
+    mapping: str
+    where_it_breaks: str
+    sources: list[str] = field(default_factory=list)
+
+
+@dataclass
+class CompressOutput:
+    beliefs: list[CompressBelief] = field(default_factory=list)
+    tensions: list[CompressTension] = field(default_factory=list)
+    analogies: list[CompressAnalogy] = field(default_factory=list)
+    discoveries: list[CompressDiscovery] = field(default_factory=list)
+    dead_ends: list[CompressDeadEnd] = field(default_factory=list)
+    experiment_proposals: list[ExperimentProposal] = field(default_factory=list)
+    belief_shift: bool = False
+    tension_resolved: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "beliefs": [
+                {"statement": item.statement, "sources": list(item.sources), "action": item.action}
+                for item in self.beliefs
+            ],
+            "tensions": [
+                {
+                    "statement": item.statement,
+                    "sources": list(item.sources),
+                    "status": item.status,
+                    "contradicting_evidence": item.contradicting_evidence,
+                }
+                for item in self.tensions
+            ],
+            "analogies": [
+                {
+                    "source_domain": item.source_domain,
+                    "target_domain": item.target_domain,
+                    "mapping": item.mapping,
+                    "where_it_breaks": item.where_it_breaks,
+                    "sources": list(item.sources),
+                }
+                for item in self.analogies
+            ],
+            "discoveries": [
+                {"statement": item.statement, "sources": list(item.sources)}
+                for item in self.discoveries
+            ],
+            "dead_ends": [
+                {
+                    "statement": item.statement,
+                    "what_killed_it": item.what_killed_it,
+                    "sources": list(item.sources),
+                }
+                for item in self.dead_ends
+            ],
+            "experiment_proposals": [item.to_dict() for item in self.experiment_proposals],
+            "belief_shift": self.belief_shift,
+            "tension_resolved": self.tension_resolved,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> CompressOutput:
+        if not isinstance(data, dict):
+            raise JSONParseError("compress output must be an object")
+        required_any = (
+            "beliefs",
+            "tensions",
+            "analogies",
+            "discoveries",
+            "dead_ends",
+            "experiment_proposals",
+        )
+        if not any(key in data for key in required_any):
+            raise JSONParseError("compress output missing living-state keys")
+        beliefs = [_parse_belief(item, index) for index, item in enumerate(data.get("beliefs") or [])]
+        tensions = [
+            _parse_tension(item, index) for index, item in enumerate(data.get("tensions") or [])
+        ]
+        analogies = [
+            _parse_compress_analogy(item, index)
+            for index, item in enumerate(data.get("analogies") or [])
+        ]
+        discoveries = [
+            _parse_discovery(item, index) for index, item in enumerate(data.get("discoveries") or [])
+        ]
+        dead_ends = [
+            _parse_dead_end(item, index) for index, item in enumerate(data.get("dead_ends") or [])
+        ]
+        proposals = [
+            _parse_proposal(item, index)
+            for index, item in enumerate(data.get("experiment_proposals") or [])
+        ]
+        return cls(
+            beliefs=beliefs,
+            tensions=tensions,
+            analogies=analogies,
+            discoveries=discoveries,
+            dead_ends=dead_ends,
+            experiment_proposals=proposals,
+            belief_shift=bool(data.get("belief_shift")),
+            tension_resolved=bool(data.get("tension_resolved")),
+        )
+
+
+def _parse_belief(item: Any, index: int) -> CompressBelief:
+    if isinstance(item, str):
+        statement = item.strip()
+        if not statement:
+            raise JSONParseError(f"beliefs[{index}] is empty")
+        return CompressBelief(statement=statement)
+    if not isinstance(item, dict):
+        raise JSONParseError(f"beliefs[{index}] must be an object")
+    statement = str(item.get("statement") or item.get("belief") or "").strip()
+    if not statement:
+        raise JSONParseError(f"beliefs[{index}] missing statement")
+    action = str(item.get("action") or "add").strip().lower() or "add"
+    return CompressBelief(
+        statement=statement,
+        sources=_only_http_urls(item.get("sources") or []),
+        action=action,
+    )
+
+
+def _parse_tension(item: Any, index: int) -> CompressTension:
+    if isinstance(item, str):
+        statement = item.strip()
+        if not statement:
+            raise JSONParseError(f"tensions[{index}] is empty")
+        return CompressTension(statement=statement)
+    if not isinstance(item, dict):
+        raise JSONParseError(f"tensions[{index}] must be an object")
+    statement = str(item.get("statement") or item.get("claim") or "").strip()
+    if not statement:
+        raise JSONParseError(f"tensions[{index}] missing statement")
+    status = str(item.get("status") or "open").strip().lower() or "open"
+    return CompressTension(
+        statement=statement,
+        sources=_only_http_urls(item.get("sources") or []),
+        status=status,
+        contradicting_evidence=str(item.get("contradicting_evidence") or "").strip(),
+    )
+
+
+def _parse_compress_analogy(item: Any, index: int) -> CompressAnalogy:
+    if not isinstance(item, dict):
+        raise AnalogySchemaError(f"analogies[{index}] must be an object")
+    breaks = str(item.get("where_it_breaks") or "").strip()
+    if not breaks:
+        raise AnalogySchemaError(f"analogies[{index}] is missing mandatory where_it_breaks")
+    return CompressAnalogy(
+        source_domain=str(item.get("source_domain") or "").strip() or "unknown",
+        target_domain=str(item.get("target_domain") or "").strip() or "unknown",
+        mapping=str(item.get("mapping") or "").strip(),
+        where_it_breaks=breaks,
+        sources=_only_http_urls(item.get("sources") or []),
+    )
+
+
+def _parse_discovery(item: Any, index: int) -> CompressDiscovery:
+    if isinstance(item, str):
+        statement = item.strip()
+        if not statement:
+            raise JSONParseError(f"discoveries[{index}] is empty")
+        return CompressDiscovery(statement=statement)
+    if not isinstance(item, dict):
+        raise JSONParseError(f"discoveries[{index}] must be an object")
+    statement = str(item.get("statement") or "").strip()
+    if not statement:
+        raise JSONParseError(f"discoveries[{index}] missing statement")
+    return CompressDiscovery(
+        statement=statement,
+        sources=_only_http_urls(item.get("sources") or []),
+    )
+
+
+def _parse_dead_end(item: Any, index: int) -> CompressDeadEnd:
+    if not isinstance(item, dict):
+        raise JSONParseError(f"dead_ends[{index}] must be an object")
+    statement = str(item.get("statement") or "").strip()
+    killed = str(item.get("what_killed_it") or "").strip()
+    if not statement or not killed:
+        raise JSONParseError(f"dead_ends[{index}] requires statement and what_killed_it")
+    return CompressDeadEnd(
+        statement=statement,
+        what_killed_it=killed,
+        sources=_only_http_urls(item.get("sources") or []),
+    )
+
+
+def _parse_proposal(item: Any, index: int) -> ExperimentProposal:
+    if not isinstance(item, dict):
+        raise JSONParseError(f"experiment_proposals[{index}] must be an object")
+    setup = str(item.get("setup") or "").strip()
+    metric = str(item.get("metric") or "").strip()
+    threshold = str(item.get("threshold") or "").strip()
+    falsify = str(item.get("falsification_condition") or item.get("falsify_if") or "").strip()
+    if not setup or not metric or not threshold or not falsify:
+        raise JSONParseError(
+            f"experiment_proposals[{index}] requires setup, metric, threshold, "
+            "and falsification_condition"
+        )
+    return ExperimentProposal(
+        setup=setup,
+        metric=metric,
+        threshold=threshold,
+        falsification_condition=falsify,
+        sources=_only_http_urls(item.get("sources") or []),
+    )
 
 
 def parse_analogies(raw: Any) -> list[Analogy]:
