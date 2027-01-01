@@ -55,3 +55,29 @@ state:
 router:
   default_cooldown_seconds: 60
   transient_cooldown_seconds: 5
+
+# Grounded search. Context.dev is optional (CONTEXT_DEV_API_KEY).
+# arXiv and the open-web fallback need no API key.
+search:
+  adapters: [context_dev, arxiv, open_web]
+  max_queries_per_cycle: 3
+  max_results_per_query: 5
+  fetch_top_pages: 2
+  timeout_seconds: 20
+  max_fetch_bytes: 500000
+  arxiv_min_interval_seconds: 3.0
+  max_retry_wait_seconds: 5.0
+
+loop:
+  dry_cycle_threshold: 3
+  max_json_retries: 2
+  explore_queries: 2
+  falsify_queries: 1
+  persist_router_state: true
+  daemon_idle_seconds: 1.0
+  temperatures:
+    target: 0.3
+    explore: 0.7
+    falsify: 0.1
+    compress: 0.2
+    repair: 0.0
