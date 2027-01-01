@@ -10,9 +10,11 @@ import {
 import type {
   ConnectionMode,
   CreateProjectRequest,
+  DoctorReport,
   Escalation,
   EscalationDecision,
   HealthResponse,
+  KeyValidationResult,
   KeysResponse,
   ProjectDetail,
   ProjectSummary,
@@ -36,6 +38,8 @@ export interface ResearchLoopApi {
   health(): Promise<HealthResponse>;
   listKeys(): Promise<KeysResponse>;
   saveKeys(input: SaveKeysRequest): Promise<KeysResponse>;
+  validateKeys(input: SaveKeysRequest): Promise<KeyValidationResult>;
+  doctor(): Promise<DoctorReport>;
   listProjects(): Promise<ProjectSummary[]>;
   createProject(input: CreateProjectRequest): Promise<ProjectDetail>;
   getProject(id: string): Promise<ProjectDetail>;
@@ -127,6 +131,47 @@ export class LiveClient implements ResearchLoopApi {
     );
   }
 
+  async validateKeys(input: SaveKeysRequest): Promise<KeyValidationResult> {
+    const body = (await requestJson(
+      "/keys/validate",
+      { method: "POST", body: JSON.stringify({ provider: input.provider, api_keys: input.api_keys }) },
+      this.fetchImpl,
+    )) as Record<string, unknown>;
+    return {
+      ok: Boolean(body.ok),
+      provider: typeof body.provider === "string" ? body.provider : input.provider,
+      checked: typeof body.checked === "number" ? body.checked : input.api_keys.length,
+      error: typeof body.error === "string" ? body.error : null,
+      results: Array.isArray(body.results) ? (body.results as KeyValidationResult["results"]) : [],
+    };
+  }
+
+  async doctor(): Promise<DoctorReport> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const response = await this.fetchImpl("http://127.0.0.1:8765/api/v1/doctor", {
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      const body = (await parseBody(response)) as Record<string, unknown>;
+      if (!response.ok) {
+        throw new ApiError(errorMessage(body, `Doctor failed (${response.status})`), response.status);
+      }
+      return {
+        ok: Boolean(body.ok),
+        checks: Array.isArray(body.checks) ? (body.checks as DoctorReport["checks"]) : [],
+      };
+    } catch (error) {
+      if (error instanceof ApiError) {
+        throw error;
+      }
+      throw new ApiError("Cannot reach the local research-loop daemon.", 0);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async listProjects(): Promise<ProjectSummary[]> {
     return normalizeProjects(await requestJson("/projects", {}, this.fetchImpl));
   }
@@ -207,6 +252,21 @@ export class PreviewClient implements ResearchLoopApi {
 
   async saveKeys(input: SaveKeysRequest): Promise<KeysResponse> {
     return previewStore.saveKeys(input);
+  }
+
+  async validateKeys(input: SaveKeysRequest): Promise<KeyValidationResult> {
+    const cleaned = input.api_keys.map((key) => key.trim()).filter(Boolean);
+    return {
+      ok: cleaned.length > 0,
+      provider: input.provider,
+      checked: cleaned.length,
+      error: cleaned.length ? null : "Paste at least one key.",
+      results: cleaned.map(() => ({ ok: true, detail: "Preview mode skips live key checks." })),
+    };
+  }
+
+  async doctor(): Promise<DoctorReport> {
+    return { ok: true, checks: [{ name: "preview", status: "ok", detail: "Preview mode" }] };
   }
 
   async listProjects(): Promise<ProjectSummary[]> {

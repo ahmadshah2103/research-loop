@@ -33,6 +33,31 @@ export interface SaveKeysRequest {
   api_keys: string[];
 }
 
+export interface KeyValidationResult {
+  ok: boolean;
+  provider: string;
+  checked: number;
+  error: string | null;
+  results: Array<{
+    ok: boolean;
+    masked_preview?: string;
+    detail?: string;
+    error?: string;
+  }>;
+}
+
+export interface DoctorCheck {
+  name: string;
+  status: string;
+  detail: string;
+  action?: string;
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  checks: DoctorCheck[];
+}
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -123,11 +148,21 @@ export interface ProjectDetail extends ProjectSummary {
   living?: LivingFiles;
 }
 
+export type DaemonSource = "bundled" | "external" | "path" | "python" | "none" | string;
+
 export interface DaemonStatus {
   running: boolean;
+  owned?: boolean;
   spawned_by_app: boolean;
+  starting?: boolean;
+  source?: DaemonSource;
+  version?: string | null;
   binary: string | null;
   message: string;
+}
+
+export interface DaemonLogs {
+  lines: string[];
 }
 
 export const ESCALATION_STATUSES = ["pending", "approved", "denied"] as const;

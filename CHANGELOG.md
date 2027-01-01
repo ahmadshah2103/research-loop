@@ -4,6 +4,10 @@ All notable changes to `research-loop` are documented here.
 
 ## Unreleased
 
+- Bundle a standalone `research-loop serve` sidecar in desktop releases so the Tauri app can start the local engine without a separate Python install.
+- Auto-start or attach to the localhost engine on desktop launch, keep owned processes tied to the app lifetime, and add engine status, restart, and log UX.
+- Add a first-run API key panel that validates keys, runs doctor, and then opens project creation.
+- Expose `GET /health`, `POST /api/v1/keys/validate`, and `GET /api/v1/doctor` on the localhost API.
 - Add a GitHub Releases workflow that builds Linux, Windows, and macOS desktop installers plus the Python wheel and sdist when a `v*` tag is pushed.
 
 ## 0.7.0 — 2027-01-01

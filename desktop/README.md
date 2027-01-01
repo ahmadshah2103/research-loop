@@ -8,8 +8,8 @@ The UI is TypeScript + React. The window is a Tauri v2 app. Both talk to the loc
 
 - Node.js 20+
 - Rust stable (`rustup`)
-- Python 3.11+ with `research-loop` installed, including the `serve` command from the v0.7 backend
 - Tauri system libraries for your OS ([official prerequisites](https://v2.tauri.app/start/prerequisites/))
+- For local `tauri dev` without a sidecar: Python 3.11+ with `research-loop` installed, or `research-loop` on `PATH`
 
 Linux (Debian/Ubuntu):
 
@@ -44,15 +44,20 @@ npm ci
 npm run tauri dev
 ```
 
-On launch, the Tauri shell checks `127.0.0.1:8765`. If nothing is listening, it tries `research-loop serve --host 127.0.0.1 --port 8765` (or `python -m research_loop serve ...`). Override the binary with `RESEARCH_LOOP_BIN`. The app only stops a daemon that it started.
+On launch, the Tauri shell checks `http://127.0.0.1:8765/health`. If an engine is already running, the app attaches and leaves it alone on quit. Otherwise it starts one, preferring a bundled `research-loop-server` sidecar, then `research-loop serve --host 127.0.0.1 --port 8765` on `PATH`, then `python3 -m research_loop serve ...` (`py -m research_loop` on Windows). Override the binary with `RESEARCH_LOOP_BIN`. The app only stops an engine that it started.
+
+Browser / Vite dev mode (`npm run dev`) skips Tauri commands and polls the HTTP health endpoint instead.
 
 ## Production build
 
 ```bash
+python scripts/build_sidecar.py
 cd desktop
 npm ci
-npm run tauri build
+npx tauri build --config src-tauri/tauri.release.conf.json
 ```
+
+`desktop-ci` and `cargo check` use the default Tauri config, so they stay green when the sidecar binary is absent. Release builds pass `tauri.release.conf.json` to bundle `externalBin`.
 
 Bundles land in `desktop/src-tauri/target/release/bundle/`. GitHub can build the same packages for Linux, Windows, and macOS: see [Releasing](../CONTRIBUTING.md#releasing).
 
@@ -77,9 +82,11 @@ cargo check
 
 The desktop client expects:
 
-- `GET /api/v1/health`
+- `GET /health` and `GET /api/v1/health`
+- `GET /api/v1/doctor`
 - `GET /api/v1/keys`
 - `PUT /api/v1/keys` with `{ provider, api_keys }`
+- `POST /api/v1/keys/validate` with `{ provider, api_keys }`
 - `GET /api/v1/projects`
 - `POST /api/v1/projects`
 - `GET /api/v1/projects/{id}`

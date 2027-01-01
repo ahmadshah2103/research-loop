@@ -23,11 +23,10 @@ research-loop export ./workspace --format paper --output ./paper
 ### Desktop app
 
 ```bash
-research-loop serve --host 127.0.0.1 --port 8765
 cd desktop && npm ci && npm run tauri dev
 ```
 
-The Tauri UI talks to `http://127.0.0.1:8765/api/v1`. Details: [`desktop/README.md`](desktop/README.md).
+The desktop app starts the local engine on launch when nothing is already listening on `127.0.0.1:8765`. Release builds bundle a standalone sidecar, so end users can double-click the installer without opening a terminal. For local `tauri dev` without a sidecar, keep `research-loop` installed or on `PATH`. The Tauri UI talks to `http://127.0.0.1:8765/api/v1`. Details: [`desktop/README.md`](desktop/README.md).
 
 ### Claude Code / Codex MCP
 
