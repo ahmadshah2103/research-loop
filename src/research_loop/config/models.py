@@ -101,6 +101,7 @@ class SearchConfig:
     max_queries_per_cycle: int = 3
     max_results_per_query: int = 8
     fetch_top_pages: int = 2
+    max_fetched_page_chars: int = 10_000
     timeout_seconds: float = 20.0
     max_fetch_bytes: int = 500_000
     arxiv_min_interval_seconds: float = 3.0
@@ -117,6 +118,8 @@ class SearchConfig:
             raise ValueError("max_results_per_query must be >= 1")
         if self.fetch_top_pages < 0:
             raise ValueError("fetch_top_pages must be >= 0")
+        if self.max_fetched_page_chars < 1:
+            raise ValueError("max_fetched_page_chars must be >= 1")
         if self.max_fetch_bytes < 1:
             raise ValueError("max_fetch_bytes must be >= 1")
         mode = str(self.mode or "merge").strip().lower()
@@ -163,6 +166,9 @@ class LoopConfig:
     prior_art_enabled: bool = True
     prior_art_queries: int = 2
     max_consecutive_same_frontier: int = 2
+    max_fetched_page_chars: int = 10_000
+    max_tokens_per_cycle: int = 100_000
+    max_tokens_per_run: int = 0
     temperatures: dict[str, float] = field(
         default_factory=lambda: dict(DEFAULT_STAGE_TEMPERATURES)
     )
@@ -180,6 +186,12 @@ class LoopConfig:
             raise ValueError("prior_art_queries must be >= 0")
         if self.max_consecutive_same_frontier < 1:
             raise ValueError("max_consecutive_same_frontier must be >= 1")
+        if self.max_fetched_page_chars < 1:
+            raise ValueError("max_fetched_page_chars must be >= 1")
+        if self.max_tokens_per_cycle < 0:
+            raise ValueError("max_tokens_per_cycle must be >= 0")
+        if self.max_tokens_per_run < 0:
+            raise ValueError("max_tokens_per_run must be >= 0")
         merged = dict(DEFAULT_STAGE_TEMPERATURES)
         for key, value in (self.temperatures or {}).items():
             merged[str(key)] = float(value)

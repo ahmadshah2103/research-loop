@@ -115,7 +115,7 @@ class UrlFetcher:
         text = _decode(raw)
         if "html" in content_type.lower() or _looks_html(text):
             text = html_to_text(text)
-        text = " ".join(text.split())
+        text = _normalize_fetched_text(text)
         if not text:
             return None
         try:
@@ -137,6 +137,22 @@ class UrlFetcher:
             self._client = httpx.Client()
             self._owns_client = True
         return self._client
+
+
+def _normalize_fetched_text(text: str) -> str:
+    """Collapse intra-line whitespace while preserving paragraph and heading breaks."""
+    lines = [" ".join(line.split()) for line in (text or "").splitlines()]
+    collapsed: list[str] = []
+    blank = False
+    for line in lines:
+        if not line:
+            if collapsed and not blank:
+                collapsed.append("")
+            blank = True
+            continue
+        collapsed.append(line)
+        blank = False
+    return "\n".join(collapsed).strip()
 
 
 def html_to_text(html: str) -> str:

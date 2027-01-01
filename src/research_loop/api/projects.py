@@ -114,7 +114,7 @@ class ProjectCatalog:
             "name": meta.get("name") or meta["id"],
             "topic": meta.get("topic") or "",
             "status": live["status"],
-            "current_cycle": checkpoint.cycle_number,
+            "current_cycle": max(int(checkpoint.cycle_number), int(live["current_cycle"])),
             "current_stage": checkpoint.current_stage,
             "elapsed_seconds": live["elapsed_seconds"],
             "tokens_burned": live["tokens_burned"],
@@ -138,8 +138,7 @@ class ProjectCatalog:
             path = store.living_path(name)
             living[name] = path.read_text(encoding="utf-8") if path.exists() else ""
         report_path = workspace / "dossier.md"
-        if not report_path.exists():
-            generate_dossier(store, output=report_path)
+        generate_dossier(store, output=report_path)
         living["report"] = report_path.read_text(encoding="utf-8") if report_path.exists() else ""
         payload = self.summary(project_id)
         payload.update(

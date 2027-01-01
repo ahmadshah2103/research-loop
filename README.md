@@ -37,7 +37,7 @@ Paste provider keys once, then drive projects from the localhost API (the Tauri 
 research-loop serve --host 127.0.0.1 --port 8765
 ```
 
-The server binds to loopback only. Non-loopback binds are refused unless you pass `--allow-non-loopback`. CORS allows `http://localhost:*`, `http://127.0.0.1:*`, `tauri://localhost`, and `https://tauri.localhost`.
+The server binds to loopback only. Non-loopback binds are refused unless you pass `--allow-non-loopback`. CORS allows `http://localhost:*`, `http://127.0.0.1:*`, `tauri://localhost`, and `https://tauri.localhost`. Mutating requests also require a loopback `Host` header, and a matching `Origin` when the browser sends one, so a remote page cannot CSRF or DNS-rebind the local API.
 
 ```bash
 curl -s http://127.0.0.1:8765/api/v1/health
@@ -95,7 +95,7 @@ curl -s -X POST http://127.0.0.1:8765/api/v1/escalations/esc_.../resolve \
   -d '{"decision":"deny"}'
 ```
 
-Each completed cycle is copied to `snapshots/cycle_XXXX/` and is never overwritten.
+Each completed cycle regenerates `dossier.md` and is copied to `snapshots/cycle_XXXX/` (including per-stage summaries) and is never overwritten. Fetched pages are excerpted to `max_fetched_page_chars` (default 10,000) before they enter LLM prompts, and `max_tokens_per_cycle` / `max_tokens_per_run` cap token burn. Router retries, HTTP 429/503 cooldowns, and provider errors are written to `telemetry.json` as they happen.
 
 ## Other domains
 

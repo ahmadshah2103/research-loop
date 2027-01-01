@@ -11,6 +11,7 @@ from typing import Any
 from research_loop.api.projects import ProjectCatalog
 from research_loop.config import load_config
 from research_loop.config.models import LIVING_FILES
+from research_loop.loop.budget import TokenBudgetExceeded
 from research_loop.loop.engine import CognitiveLoop
 from research_loop.router.errors import NoKeysConfiguredError, RouterStoppedError
 from research_loop.router.router import KeyPoolRouter
@@ -97,8 +98,9 @@ class WorkerManager:
             self._workers[project_id] = worker
             checkpoint = StateStore(workspace).load_checkpoint()
             TelemetryStore(workspace).mark_running(
-                cycle=checkpoint.cycle_number,
-                stage=checkpoint.current_stage,
+                cycle=checkpoint.cycle_number
+                + (0 if checkpoint.current_stage != "idle" else 1),
+                stage=checkpoint.current_stage if checkpoint.current_stage != "idle" else "target",
             )
             thread.start()
         return self.catalog.summary(project_id)
@@ -127,6 +129,8 @@ class WorkerManager:
                     telemetry.mark_completed()
                 else:
                     loop.run_cycles(remaining if remaining else 1)
+        except TokenBudgetExceeded as exc:
+            telemetry.mark_stopped(paused=True, blocker=str(exc))
         except RouterStoppedError:
             paused = store.load_checkpoint().current_stage != "idle"
             telemetry.mark_stopped(paused=paused, blocker="stopped by operator")
@@ -181,7 +185,13 @@ class WorkerManager:
             loop = self.loop_factory(**kwargs)
             return loop
         persist_path = workspace / "router_state.json" if config.loop.persist_router_state else None
-        router = KeyPoolRouter(config, stop_event=stop_event, persist_path=persist_path)
+        config.loop.max_fetched_page_chars = config.search.max_fetched_page_chars
+        router = KeyPoolRouter(
+            config,
+            stop_event=stop_event,
+            persist_path=persist_path,
+            telemetry=telemetry,
+        )
         search = build_search_router(config.search)
         loop = CognitiveLoop(
             store,

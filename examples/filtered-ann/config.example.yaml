@@ -20,6 +20,7 @@ search:
   max_queries_per_cycle: 3
   max_results_per_query: 8
   fetch_top_pages: 2
+  max_fetched_page_chars: 10000
   timeout_seconds: 20
   max_fetch_bytes: 500000
   arxiv_min_interval_seconds: 3.0
@@ -35,6 +36,9 @@ loop:
   prior_art_enabled: true
   prior_art_queries: 2
   max_consecutive_same_frontier: 2
+  max_fetched_page_chars: 10000
+  max_tokens_per_cycle: 100000
+  max_tokens_per_run: 0
   temperatures:
     target: 0.3
     explore: 0.7

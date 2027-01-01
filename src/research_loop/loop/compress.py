@@ -275,8 +275,7 @@ def apply_compress_plan(
     _write_tensions(store, plan, target, allowed, dropped)
     if falsify.repaired_mechanism and falsify.verdict in {"narrowed", "falsified"}:
         _write_repaired_mechanism_tension(store, target, falsify, allowed, dropped)
-    if falsify.verdict != "falsified":
-        _write_analogies(store, plan, falsify, allowed, dropped)
+    _write_analogies(store, plan, explore, falsify, allowed, dropped)
 
     if prior_art is not None and not prior_art.skipped:
         _record_prior_art_notes(store, prior_art, allowed, dropped)
@@ -473,14 +472,15 @@ def _write_dead_ends(
     source_texts: dict[str, str],
 ) -> None:
     items = list(plan.dead_ends)
+    original = CompressDeadEnd(
+        statement=f"Falsified: {target.statement}",
+        what_killed_it=falsify.what_killed_it or falsify.reasoning,
+        sources=list(falsify.sources),
+    )
     if not items:
-        items = [
-            CompressDeadEnd(
-                statement=f"Falsified: {target.statement}",
-                what_killed_it=falsify.what_killed_it or falsify.reasoning,
-                sources=list(falsify.sources),
-            )
-        ]
+        items = [original]
+    elif not _dead_end_covers_hypothesis(items, target.statement):
+        items.append(original)
     for item in items:
         sources_text = ", ".join(item.sources or falsify.sources) or "no grounded URL recorded"
         content = (
@@ -518,7 +518,7 @@ def _write_dead_ends(
                     dropped=dropped,
                     reason=reason,
                 )
-                continue
+                # Still persist the falsified hypothesis so dead_ends.md stays complete.
         store.add_entry(
             "dead_ends",
             content,
@@ -579,13 +579,14 @@ def _write_tensions(
 def _write_analogies(
     store: StateStore,
     plan: CompressOutput,
+    explore: ExploreOutput,
     falsify: FalsifyOutput,
     allowed: set[str],
     dropped: list[str],
 ) -> None:
     status = "active" if falsify.verdict == "survives" else "tentative"
     existing = _existing_analogy_domains(store)
-    analogies = list(plan.analogies)
+    analogies = _merge_analogies(plan.analogies, explore.analogies, list(falsify.sources))
     for analogy in analogies:
         if _near_duplicate_domain(analogy.source_domain, existing):
             continue
@@ -1035,13 +1036,72 @@ def merge_llm_plan_with_stage_defaults(
     return CompressOutput(
         beliefs=plan.beliefs or fallback.beliefs,
         tensions=_merge_tensions(plan.tensions, fallback.tensions),
-        analogies=plan.analogies or fallback.analogies,
+        analogies=_merge_compress_analogies(plan.analogies, fallback.analogies),
         discoveries=plan.discoveries or fallback.discoveries,
-        dead_ends=plan.dead_ends or fallback.dead_ends,
+        dead_ends=_merge_dead_ends(plan.dead_ends, fallback.dead_ends),
         experiment_proposals=plan.experiment_proposals or fallback.experiment_proposals,
         belief_shift=plan.belief_shift or fallback.belief_shift,
         tension_resolved=plan.tension_resolved or fallback.tension_resolved,
     )
+
+
+def _merge_analogies(
+    plan_analogies: list[CompressAnalogy],
+    explore_analogies: list[Analogy],
+    sources: list[str],
+) -> list[CompressAnalogy]:
+    merged: list[CompressAnalogy] = []
+    seen: list[str] = []
+    for analogy in list(plan_analogies) + [
+        _analogy_from_explore(item, sources) for item in explore_analogies
+    ]:
+        domain = (analogy.source_domain or "").strip()
+        if domain and _near_duplicate_domain(domain, seen):
+            continue
+        merged.append(analogy)
+        if domain:
+            seen.append(domain)
+    return merged
+
+
+def _merge_compress_analogies(
+    primary: list[CompressAnalogy], fallback: list[CompressAnalogy]
+) -> list[CompressAnalogy]:
+    merged: list[CompressAnalogy] = []
+    seen: list[str] = []
+    for analogy in list(primary) + list(fallback):
+        domain = (analogy.source_domain or "").strip()
+        if domain and _near_duplicate_domain(domain, seen):
+            continue
+        merged.append(analogy)
+        if domain:
+            seen.append(domain)
+    return merged
+
+
+def _merge_dead_ends(
+    primary: list[CompressDeadEnd], fallback: list[CompressDeadEnd]
+) -> list[CompressDeadEnd]:
+    merged = list(primary)
+    seen = {item.statement.strip().lower() for item in primary if item.statement.strip()}
+    for item in fallback:
+        key = item.statement.strip().lower()
+        if key and key not in seen:
+            merged.append(item)
+            seen.add(key)
+    return merged
+
+
+def _dead_end_covers_hypothesis(items: list[CompressDeadEnd], statement: str) -> bool:
+    needle = (statement or "").strip().lower()
+    if not needle:
+        return True
+    snippet = needle[:48]
+    for item in items:
+        hay = (item.statement or "").strip().lower()
+        if snippet and snippet in hay:
+            return True
+    return False
 
 
 def _merge_tensions(

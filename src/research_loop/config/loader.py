@@ -371,6 +371,7 @@ def _parse_search(raw: Any, env: dict[str, str]) -> SearchConfig:
             max_queries_per_cycle=int(data.get("max_queries_per_cycle", 3)),
             max_results_per_query=int(data.get("max_results_per_query", 8)),
             fetch_top_pages=int(data.get("fetch_top_pages", 2)),
+            max_fetched_page_chars=int(data.get("max_fetched_page_chars", 10_000)),
             timeout_seconds=float(data.get("timeout_seconds", 20)),
             max_fetch_bytes=int(data.get("max_fetch_bytes", 500_000)),
             arxiv_min_interval_seconds=float(data.get("arxiv_min_interval_seconds", 3.0)),
@@ -416,6 +417,9 @@ def _parse_loop(raw: Any) -> LoopConfig:
             prior_art_enabled=bool(prior_art_enabled),
             prior_art_queries=int(data.get("prior_art_queries", 2)),
             max_consecutive_same_frontier=int(data.get("max_consecutive_same_frontier", 2)),
+            max_fetched_page_chars=int(data.get("max_fetched_page_chars", 10_000)),
+            max_tokens_per_cycle=int(data.get("max_tokens_per_cycle", 100_000)),
+            max_tokens_per_run=int(data.get("max_tokens_per_run", 0)),
             temperatures=parsed_temps,
         )
     except ValueError as exc:
