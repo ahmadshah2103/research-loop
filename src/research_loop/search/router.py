@@ -47,15 +47,26 @@ class SearchRouter:
         self.mode = _resolve_mode(mode, len(self.adapters))
         self.queries_used = 0
         self.history: list[dict[str, Any]] = []
+        self.prior_art_query_budget = 0
+        self.prior_art_queries_used = 0
 
     @property
     def remaining(self) -> int:
         return max(0, self.max_queries_per_cycle - self.queries_used)
 
+    @property
+    def prior_art_remaining(self) -> int:
+        return max(0, self.prior_art_query_budget - self.prior_art_queries_used)
+
     def begin_cycle(self, *, queries_used: int = 0) -> None:
         self.queries_used = max(0, queries_used)
         if queries_used == 0:
             self.history = []
+            self.prior_art_queries_used = 0
+
+    def configure_prior_art(self, *, budget: int, used: int = 0) -> None:
+        self.prior_art_query_budget = max(0, int(budget))
+        self.prior_art_queries_used = max(0, int(used))
 
     def search(self, query: str, *, limit: int | None = None) -> list[SearchResult]:
         text = (query or "").strip()
@@ -77,6 +88,32 @@ class SearchRouter:
                 "results": [item.to_dict() for item in deduped],
                 "errors": errors,
                 "mode": self.mode,
+            }
+        )
+        return deduped
+
+    def search_prior_art(self, query: str, *, limit: int | None = None) -> list[SearchResult]:
+        """Search literature for the prior-art gate without consuming the explore/falsify budget."""
+        text = (query or "").strip()
+        if not text:
+            return []
+        if self.prior_art_remaining <= 0:
+            raise QueryBudgetExceeded(
+                f"Prior-art query budget of {self.prior_art_query_budget} is exhausted"
+            )
+        self.prior_art_queries_used += 1
+        cap = limit if limit is not None else self.max_results_per_query
+        if self.mode == "merge":
+            deduped, errors = self._search_merge(text, cap)
+        else:
+            deduped, errors = self._search_fallback(text, cap)
+        self.history.append(
+            {
+                "query": text,
+                "results": [item.to_dict() for item in deduped],
+                "errors": errors,
+                "mode": self.mode,
+                "prior_art": True,
             }
         )
         return deduped

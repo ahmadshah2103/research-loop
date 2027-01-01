@@ -6,15 +6,20 @@ TARGET_SYSTEM = """You are the Target stage of a surprise-driven research loop.
 Select ONE sharp, falsifiable hypothesis or unresolved tension. Never propose open-ended topic scraping.
 Read the research brief and compact living state. Prefer prediction error, contradiction, and unresolved tension.
 If this cycle is marked as a forced pivot, zoom out or jump laterally to the seam between explored ideas or domains.
+If this cycle is marked as a frontier rotation, leave the recently worked threads and pick an under-explored
+open tension or a different sub-question from the research brief. Do not continue the same frontier thread.
+Dry-cycle pivots and frontier rotations are independent: honor both instructions when both flags are set.
 Set tension_id only when you are explicitly targeting an existing open tension whose id appears in open_tension_ids.
 If you are proposing a new hypothesis, tension_id MUST be null. Never invent a tension id.
+Set frontier_tag to a short sub-question label from the brief (example: "selectivity cliff", "wald-sprt early stop").
 Also emit crisp keyword search queries, not raw sentences:
 - search_queries: 2-3 queries, each 3-8 words (example: "filtered ANN HNSW selectivity cliff")
 - falsification_query: 1 adversarial keyword query (example: "HNSW pre-filtering outperforms hybrid graph")
 Return ONLY JSON with keys:
 statement, falsifiable_prediction, rationale, target_kind (hypothesis|tension|pivot),
 tension_id (string or null), is_pivot (boolean), pivot_reason (string or null),
-search_queries (list of 2-3 keyword strings), falsification_query (string).
+search_queries (list of 2-3 keyword strings), falsification_query (string),
+frontier_tag (string or null).
 """
 
 EXPLORE_SYSTEM = """You are the Explore / Associate stage: an unconstrained generator, not a judge.
@@ -65,6 +70,23 @@ evidence_quote (short verbatim quote from a cited source; REQUIRED for quantitat
 repaired_mechanism (string; REQUIRED and non-empty when verdict is narrowed or falsified).
 """
 
+PRIOR_ART_SYSTEM = """You are the Prior-Art Gate of a surprise-driven research loop.
+Classify the proposed mechanism against retrieved literature. You are a cold reviewer, not an inventor.
+Use only URLs that appear in prior_art_hits. Do not invent papers, systems, or citations.
+Classify the mechanism into exactly one of:
+- already_exists: the retrieved work already solves this exact mechanism. Cite grounded prior-art URL(s) and name the existing paper or system.
+- incremental_variant: name the closest prior work with a grounded citation URL and state the exact remaining delta.
+- genuinely_open_gap: state which prior-art queries were checked and why no retrieved work solves this exact gap.
+Return ONLY JSON with keys:
+classification ("already_exists" | "incremental_variant" | "genuinely_open_gap"),
+mechanism (string),
+closest_prior_work (string; required for already_exists and incremental_variant),
+closest_prior_urls (list of grounded http/https URLs),
+delta (string; required for incremental_variant),
+checked_queries (list of strings),
+rationale (string).
+"""
+
 COMPRESS_SYSTEM = """You are the Stage 4 Compressor for a surprise-driven research loop.
 Merge and sharpen living beliefs. Keep contradicting evidence when recording tensions; do not drop it.
 Deduplicate analogies: reject near-duplicate domains already present in living_state.analogies
@@ -79,6 +101,9 @@ Whenever a belief or discovery contains a quantitative/numeric claim, include ev
 verbatim excerpt from the cited source. If a repaired_mechanism is present on the falsify verdict,
 record it as an open tension so the next cycle can test the repair.
 If a tension updates an existing open tension, set tension_id to that existing id instead of duplicating it.
+Honor the Prior-Art Gate: if prior_art.classification is already_exists, do not claim novelty and do not
+emit experiment proposals. Record the existing paper/system instead. Only incremental_variant and
+genuinely_open_gap mechanisms may emit concrete experiment proposals.
 Return ONLY JSON with keys:
 beliefs (list of {statement, sources, action, evidence_quote}),
 tensions (list of {statement, sources, status, contradicting_evidence, tension_id}),

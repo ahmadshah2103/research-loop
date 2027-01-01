@@ -54,10 +54,14 @@ loop:
   explore_queries: 2
   falsify_queries: 1
   persist_router_state: true
+  prior_art_enabled: true
+  prior_art_queries: 2
+  max_consecutive_same_frontier: 2
   temperatures:
     target: 0.3
     explore: 0.7
     falsify: 0.1
+    prior_art: 0.1
     compress: 0.1
     repair: 0.0
 

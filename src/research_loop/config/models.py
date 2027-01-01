@@ -146,6 +146,7 @@ DEFAULT_STAGE_TEMPERATURES = {
     "target": 0.3,
     "explore": 0.7,
     "falsify": 0.1,
+    "prior_art": 0.1,
     "compress": 0.1,
     "repair": 0.0,
 }
@@ -159,6 +160,9 @@ class LoopConfig:
     falsify_queries: int = 1
     persist_router_state: bool = True
     daemon_idle_seconds: float = 1.0
+    prior_art_enabled: bool = True
+    prior_art_queries: int = 2
+    max_consecutive_same_frontier: int = 2
     temperatures: dict[str, float] = field(
         default_factory=lambda: dict(DEFAULT_STAGE_TEMPERATURES)
     )
@@ -172,6 +176,10 @@ class LoopConfig:
             raise ValueError("explore_queries must be >= 0")
         if self.falsify_queries < 0:
             raise ValueError("falsify_queries must be >= 0")
+        if self.prior_art_queries < 0:
+            raise ValueError("prior_art_queries must be >= 0")
+        if self.max_consecutive_same_frontier < 1:
+            raise ValueError("max_consecutive_same_frontier must be >= 1")
         merged = dict(DEFAULT_STAGE_TEMPERATURES)
         for key, value in (self.temperatures or {}).items():
             merged[str(key)] = float(value)

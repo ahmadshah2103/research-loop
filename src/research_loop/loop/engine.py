@@ -1,4 +1,4 @@
-"""Four-stage cognitive loop with mid-cycle crash/resume checkpointing."""
+"""Cognitive loop with prior-art gating, frontier rotation, and crash/resume."""
 
 from __future__ import annotations
 
@@ -27,13 +27,23 @@ from research_loop.loop.grounding import (
     strip_ungrounded_urls,
 )
 from research_loop.loop.jsonutil import JSONParseError, extract_json_object
+from research_loop.loop.prior_art import (
+    PriorArtVerdict,
+    fallback_prior_art_verdict,
+    generate_prior_art_queries,
+    ground_prior_art_verdict,
+    proposed_mechanism,
+    should_run_prior_art,
+)
 from research_loop.loop.prompts import (
     COMPRESS_SYSTEM,
     EXPLORE_SYSTEM,
     FALSIFY_SYSTEM,
+    PRIOR_ART_SYSTEM,
     REPAIR_SYSTEM,
     TARGET_SYSTEM,
 )
+from research_loop.loop.queries import extract_keyword_query
 from research_loop.loop.schemas import (
     AnalogySchemaError,
     CompressOutput,
@@ -48,6 +58,7 @@ from research_loop.search.fetch import fetched_to_dict
 from research_loop.search.router import SearchRouter
 from research_loop.search.urls import canonicalize_url
 from research_loop.state.checkpoint import Checkpoint
+from research_loop.state.models import FrontierHistory, FrontierThread
 from research_loop.state.store import StateStore
 
 logger = logging.getLogger(__name__)
@@ -60,7 +71,7 @@ class SupportsComplete(Protocol):
 
 
 class CognitiveLoop:
-    """Run Target → Explore → Falsify → Compress against living research state."""
+    """Run Target → Explore → Falsify → Prior-Art → Compress against living research state."""
 
     def __init__(
         self,
@@ -113,6 +124,10 @@ class CognitiveLoop:
             self.search.begin_cycle(queries_used=used)
             if self.search.history == [] and scratch.get("search_history"):
                 self.search.history = list(scratch.get("search_history") or [])
+        self.search.configure_prior_art(
+            budget=self.loop_config.prior_art_queries if self.loop_config.prior_art_enabled else 0,
+            used=int(scratch.get("prior_art_queries_used") or 0),
+        )
 
         if checkpoint.current_stage == "target":
             target = self._stage_target(checkpoint)
@@ -137,12 +152,32 @@ class CognitiveLoop:
             scratch["falsify"] = falsify.to_dict()
             scratch["queries_used"] = self.search.queries_used
             scratch["search_history"] = list(self.search.history)
-            self._checkpoint_stage("compress", scratch)
+            next_stage = (
+                "prior_art"
+                if should_run_prior_art(
+                    falsify, enabled=self.loop_config.prior_art_enabled
+                )
+                else "compress"
+            )
+            self._checkpoint_stage(next_stage, scratch)
             checkpoint = self.store.load_checkpoint()
         else:
             falsify = FalsifyOutput.from_dict(scratch["falsify"])
 
-        result = self._stage_compress(checkpoint, target, explore, falsify)
+        if checkpoint.current_stage == "prior_art":
+            prior_art = self._stage_prior_art(target, explore, falsify)
+            scratch["prior_art"] = prior_art.to_dict()
+            scratch["queries_used"] = self.search.queries_used
+            scratch["prior_art_queries_used"] = self.search.prior_art_queries_used
+            scratch["search_history"] = list(self.search.history)
+            self._checkpoint_stage("compress", scratch)
+            checkpoint = self.store.load_checkpoint()
+        elif scratch.get("prior_art"):
+            prior_art = PriorArtVerdict.from_dict(scratch["prior_art"])
+        else:
+            prior_art = PriorArtVerdict.skipped_verdict(proposed_mechanism(target, falsify))
+
+        result = self._stage_compress(checkpoint, target, explore, falsify, prior_art)
         return result
 
     def _stage_target(self, checkpoint: Checkpoint) -> TargetOutput:
@@ -150,17 +185,37 @@ class CognitiveLoop:
         snapshot = living_snapshot(self.store)
         tensions = open_tensions(self.store)
         force_pivot = checkpoint.dry_cycles >= self.loop_config.dry_cycle_threshold
+        history = FrontierHistory.from_raw(
+            checkpoint.frontier_history,
+            consecutive_same_frontier=checkpoint.consecutive_same_frontier,
+        )
+        force_rotate = history.should_rotate(self.loop_config.max_consecutive_same_frontier)
+        recent_threads = history.recent_labels()
+        instruction = "Pick ONE falsifiable hypothesis or unresolved tension."
+        if force_pivot:
+            instruction = (
+                "Forced zoom-out / lateral pivot: pick a seam between explored ideas or domains."
+            )
+        if force_rotate:
+            rotate = (
+                "Frontier rotation: the loop has spent "
+                f"{history.consecutive_same_frontier} consecutive cycles on the same "
+                "sub-question/tension cluster. Step away from recently worked threads "
+                f"{recent_threads} and pick an under-explored open tension or a different "
+                "sub-question from brief.md."
+            )
+            instruction = f"{instruction} {rotate}" if force_pivot else rotate
         user = {
             "brief": brief,
             "living_state": snapshot,
             "open_tension_ids": [entry.id for entry in tensions],
             "dry_cycles": checkpoint.dry_cycles,
             "force_pivot": force_pivot,
-            "instruction": (
-                "Forced zoom-out / lateral pivot: pick a seam between explored ideas or domains."
-                if force_pivot
-                else "Pick ONE falsifiable hypothesis or unresolved tension."
-            ),
+            "force_frontier_rotation": force_rotate,
+            "consecutive_same_frontier": history.consecutive_same_frontier,
+            "recent_frontier_threads": recent_threads,
+            "frontier_history": checkpoint.frontier_history,
+            "instruction": instruction,
         }
         data = self._complete_json(
             TARGET_SYSTEM,
@@ -177,6 +232,8 @@ class CognitiveLoop:
                     f"dry_cycles={checkpoint.dry_cycles} reached threshold "
                     f"{self.loop_config.dry_cycle_threshold}"
                 )
+        if not target.frontier_tag:
+            target.frontier_tag = extract_keyword_query(target.statement, max_words=6) or None
         open_ids = {entry.id for entry in tensions}
         if target.tension_id and target.tension_id not in open_ids:
             target.tension_id = None
@@ -243,20 +300,86 @@ class CognitiveLoop:
         falsify = FalsifyOutput.from_dict(data)
         return self._ground_falsify(falsify, explore)
 
+    def _stage_prior_art(
+        self,
+        target: TargetOutput,
+        explore: ExploreOutput,
+        falsify: FalsifyOutput,
+    ) -> PriorArtVerdict:
+        mechanism = proposed_mechanism(target, falsify)
+        query_limit = min(2, max(0, self.loop_config.prior_art_queries))
+        queries = generate_prior_art_queries(mechanism, limit=max(1, query_limit) if query_limit else 1)
+        if query_limit == 0:
+            queries = []
+        evidence_pack: list[dict[str, Any]] = []
+        for query in queries[: self.loop_config.prior_art_queries]:
+            if self.search.prior_art_remaining <= 0:
+                break
+            try:
+                hits = self.search.search_prior_art(query)
+            except QueryBudgetExceeded:
+                break
+            evidence_pack.append(
+                {
+                    "query": query,
+                    "results": [item.to_dict() for item in hits],
+                }
+            )
+        user = {
+            "mechanism": mechanism,
+            "target": target.to_dict(),
+            "falsify": falsify.to_dict(),
+            "checked_queries": queries,
+            "prior_art_hits": evidence_pack,
+            "instruction": (
+                "Classify the proposed mechanism against the retrieved prior-art hits. "
+                "Use only URLs from prior_art_hits. Do not invent citations."
+            ),
+        }
+        try:
+            data = self._complete_json(
+                PRIOR_ART_SYSTEM,
+                user,
+                required=("classification",),
+                prior_art_required=True,
+                stage="prior_art",
+            )
+            data["search_results"] = evidence_pack
+            if not data.get("checked_queries"):
+                data["checked_queries"] = queries
+            if not data.get("mechanism"):
+                data["mechanism"] = mechanism
+            verdict = PriorArtVerdict.from_dict(data)
+        except (JSONParseError, TypeError, ValueError) as exc:
+            logger.info("Prior-art classifier failed; using fallback verdict: %s", exc)
+            verdict = fallback_prior_art_verdict(
+                mechanism=mechanism,
+                queries=queries,
+                search_results=evidence_pack,
+            )
+        verdict.checked_queries = list(queries)
+        verdict.search_results = evidence_pack
+        allowed = self._allowed_urls(explore, falsify, prior_art=verdict)
+        grounded, dropped = ground_prior_art_verdict(verdict, allowed)
+        record_dropped(dropped, where="prior_art")
+        self._cycle_dropped.extend(dropped)
+        return grounded
+
     def _stage_compress(
         self,
         checkpoint: Checkpoint,
         target: TargetOutput,
         explore: ExploreOutput,
         falsify: FalsifyOutput,
+        prior_art: PriorArtVerdict,
     ) -> CompressResult:
-        allowed = self._allowed_urls(explore, falsify)
+        allowed = self._allowed_urls(explore, falsify, prior_art=prior_art)
         source_texts = collect_source_texts(
-            search_results=list(explore.search_results),
+            search_results=list(explore.search_results) + list(prior_art.search_results),
             fetched_pages=list(explore.fetched_pages),
             extra_results=list(falsify.search_results),
         )
-        compressed = self._stage_compress_llm(target, explore, falsify, allowed)
+        compressed = self._stage_compress_llm(target, explore, falsify, allowed, prior_art)
         result = compress_cycle(
             self.store,
             target=target,
@@ -266,6 +389,7 @@ class CognitiveLoop:
             allowed_urls=allowed,
             compressed=compressed,
             source_texts=source_texts,
+            prior_art=prior_art,
         )
         checkpoint = self.store.load_checkpoint()
         checkpoint.cycle_number += 1
@@ -280,8 +404,17 @@ class CognitiveLoop:
                 checkpoint.metadata.get("experiment_proposals"),
                 result.experiment_proposals,
             )
+        elif prior_art.novelty_blocked:
+            # already_exists mechanisms must not leave a stale novelty proposal as the latest emit.
+            checkpoint.metadata["last_blocked_experiment"] = True
         if falsify.repaired_mechanism:
             checkpoint.metadata["last_repaired_mechanism"] = falsify.repaired_mechanism
+        if not prior_art.skipped:
+            checkpoint.metadata["last_prior_art"] = prior_art.to_dict()
+            audits = list(checkpoint.metadata.get("prior_art_audits") or [])
+            audits.append(prior_art.to_dict())
+            checkpoint.metadata["prior_art_audits"] = audits[-12:]
+        self._record_frontier(checkpoint, target)
         prior = list(checkpoint.metadata.get("grounded_urls") or [])
         merged = []
         seen: set[str] = set()
@@ -317,6 +450,7 @@ class CognitiveLoop:
         required: tuple[str, ...],
         analogy_required: bool = False,
         compress_required: bool = False,
+        prior_art_required: bool = False,
         stage: str = "target",
     ) -> dict[str, Any]:
         prompt = json.dumps(user, ensure_ascii=False, indent=2)
@@ -363,6 +497,8 @@ class CognitiveLoop:
                     ExploreOutput.from_dict({**data, "search_results": [], "fetched_pages": []})
                 if compress_required:
                     CompressOutput.from_dict(data)
+                if prior_art_required:
+                    PriorArtVerdict.from_dict(data)
                 return data
             except (JSONParseError, AnalogySchemaError) as exc:
                 last_error = exc
@@ -376,6 +512,7 @@ class CognitiveLoop:
         explore: ExploreOutput,
         falsify: FalsifyOutput,
         allowed: set[str],
+        prior_art: PriorArtVerdict,
     ) -> CompressOutput | None:
         fallback = deterministic_compress_plan(
             self.store, target=target, explore=explore, falsify=falsify
@@ -384,13 +521,16 @@ class CognitiveLoop:
             "target": target.to_dict(),
             "explore": explore.to_dict(),
             "falsify": falsify.to_dict(),
+            "prior_art": prior_art.to_dict(),
             "living_state": living_snapshot(self.store, full=True),
             "allowed_urls": sorted(allowed),
             "instruction": (
                 "Merge and sharpen beliefs, keep contradicting evidence on tensions, "
                 "reject near-duplicate analogy domains, update matching open tensions in place, "
                 "and emit concrete experiment proposals. Pass evidence_quote for quantitative claims. "
-                "If falsify.repaired_mechanism is present, record it as an open tension."
+                "If falsify.repaired_mechanism is present, record it as an open tension. "
+                "If prior_art.classification is already_exists, do not claim novelty or emit "
+                "experiment proposals."
             ),
         }
         try:
@@ -482,16 +622,42 @@ class CognitiveLoop:
         if self.stop_event is not None and self.stop_event.is_set():
             raise RouterStoppedError("Cognitive loop stopped")
 
-    def _allowed_urls(self, explore: ExploreOutput, falsify: FalsifyOutput) -> set[str]:
+    def _allowed_urls(
+        self,
+        explore: ExploreOutput,
+        falsify: FalsifyOutput,
+        prior_art: PriorArtVerdict | None = None,
+    ) -> set[str]:
         checkpoint = self.store.load_checkpoint()
         prior = list(checkpoint.metadata.get("grounded_urls") or [])
+        extra = list(falsify.search_results)
+        search_results = list(explore.search_results)
+        if prior_art is not None:
+            search_results = search_results + list(prior_art.search_results)
         return allowed_urls_for_cycle(
             self.store,
-            search_results=list(explore.search_results),
+            search_results=search_results,
             fetched_pages=list(explore.fetched_pages),
-            extra_results=list(falsify.search_results),
+            extra_results=extra,
             prior_grounded=prior,
         )
+
+    def _record_frontier(self, checkpoint: Checkpoint, target: TargetOutput) -> None:
+        history = FrontierHistory.from_raw(
+            checkpoint.frontier_history,
+            consecutive_same_frontier=checkpoint.consecutive_same_frontier,
+        )
+        history.record(
+            FrontierThread(
+                key=_frontier_key(target),
+                label=_frontier_label(target),
+                cycle=checkpoint.cycle_number + 1,
+                tension_id=target.tension_id,
+                frontier_tag=target.frontier_tag,
+            )
+        )
+        checkpoint.frontier_history = history.to_list()
+        checkpoint.consecutive_same_frontier = history.consecutive_same_frontier
 
     def _ground_explore(self, explore: ExploreOutput) -> ExploreOutput:
         allowed = allowed_urls_for_cycle(
@@ -560,6 +726,24 @@ def _read_brief(workspace: Path) -> str:
     if not path.is_file():
         return ""
     return path.read_text(encoding="utf-8")
+
+
+def _frontier_key(target: TargetOutput) -> str:
+    if target.tension_id:
+        return f"tension:{target.tension_id}"
+    tag = (target.frontier_tag or "").strip().lower()
+    if tag:
+        return f"tag:{tag}"
+    theme = extract_keyword_query(target.statement, max_words=6).lower()
+    return f"theme:{theme or 'unknown'}"
+
+
+def _frontier_label(target: TargetOutput) -> str:
+    if target.frontier_tag:
+        return target.frontier_tag
+    if target.tension_id:
+        return f"{target.tension_id}: {target.statement[:80]}"
+    return target.statement[:120]
 
 
 def _canonical_or_raw(url: str) -> str:

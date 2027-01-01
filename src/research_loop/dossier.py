@@ -58,12 +58,20 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
         f"- Last updated: {checkpoint.last_updated}",
         f"- Last verdict: {checkpoint.metadata.get('last_verdict') or 'n/a'}",
         f"- Last target: {checkpoint.metadata.get('last_target') or 'n/a'}",
+        f"- Consecutive same frontier: {checkpoint.consecutive_same_frontier}",
         "",
-        "## Belief shifts",
-        "",
-        "### Living beliefs",
+        "## Prior-Art Audit",
         "",
     ]
+    lines.extend(_render_prior_art_audit(checkpoint, allowed))
+    lines.extend(
+        [
+            "## Belief shifts",
+            "",
+            "### Living beliefs",
+            "",
+        ]
+    )
     lines.extend(_render_entries(beliefs, allowed) or ["_(none)_", ""])
     lines.extend(["### Archived / superseded beliefs", ""])
     lines.extend(_render_entries(archived_beliefs, allowed) or ["_(none)_", ""])
@@ -292,10 +300,12 @@ def _experiment_proposals(
                         cite = " Sources: " + ", ".join(str(url) for url in sources)
                     elif sources:
                         cite = " Sources: " + _format_listish(sources)
+                    classification = str(item.get("prior_art_classification") or "").strip()
+                    klass = f" Prior-art: {classification}." if classification else ""
                     proposals.append(
                         f"Setup: {_format_listish(setup)} Metric: {_format_listish(metric)} "
                         f"Threshold: {_format_listish(threshold)} "
-                        f"Falsify if: {_format_listish(falsify)}.{cite}"
+                        f"Falsify if: {_format_listish(falsify)}.{cite}{klass}"
                     )
             elif str(item).strip():
                 proposals.append(_format_listish(item))
@@ -317,6 +327,58 @@ def _experiment_proposals(
             "currently favored belief instead of the predicted break."
         )
     return proposals[:12]
+
+
+def _render_prior_art_audit(checkpoint: object, allowed: set[str]) -> list[str]:
+    metadata = getattr(checkpoint, "metadata", {}) or {}
+    audits = metadata.get("prior_art_audits") or []
+    last = metadata.get("last_prior_art")
+    rows: list[dict] = []
+    if isinstance(audits, list):
+        rows.extend(item for item in audits if isinstance(item, dict))
+    if isinstance(last, dict) and last not in rows:
+        rows.append(last)
+    if not rows:
+        return ["_(none)_", ""]
+    lines: list[str] = []
+    for item in rows[-12:]:
+        classification = str(item.get("classification") or "unclassified")
+        mechanism = str(item.get("mechanism") or "").strip() or "(mechanism unspecified)"
+        work = str(item.get("closest_prior_work") or "").strip()
+        delta = str(item.get("delta") or "").strip()
+        queries = item.get("checked_queries") or []
+        urls, _ = filter_url_list(
+            [str(url) for url in (item.get("closest_prior_urls") or [])],
+            allowed,
+        )
+        mechanism, _ = strip_ungrounded_urls(mechanism, allowed)
+        lines.append(f"- {classification}: {mechanism}")
+        if work:
+            lines.append(f"  - closest prior work: {work}")
+        if delta:
+            lines.append(f"  - delta: {delta}")
+        if queries:
+            rendered = "; ".join(str(query) for query in queries if str(query).strip())
+            if rendered:
+                lines.append(f"  - checked queries: {rendered}")
+        if urls:
+            lines.append(f"  - sources: {_format_inline_citations(urls)}")
+        rationale = str(item.get("rationale") or "").strip()
+        if rationale:
+            rationale, _ = strip_ungrounded_urls(rationale, allowed)
+            lines.append(f"  - rationale: {rationale}")
+    lines.append("")
+    history = getattr(checkpoint, "frontier_history", None) or []
+    if history:
+        lines.append("Recent frontier threads:")
+        for thread in history[-6:]:
+            if isinstance(thread, dict):
+                label = thread.get("label") or thread.get("key") or ""
+                lines.append(f"- {label}")
+            else:
+                lines.append(f"- {thread}")
+        lines.append("")
+    return lines
 
 
 def _extract_breaks(content: str) -> str:

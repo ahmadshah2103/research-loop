@@ -79,7 +79,7 @@ def test_keyword_fallback_when_stage1_omits_queries(tmp_path: Path) -> None:
     assert omitted.search_queries
     assert omitted.falsification_query
     assert adapter.queries[0] == omitted.search_queries[0]
-    assert adapter.queries[-1] == omitted.falsification_query
+    assert omitted.falsification_query in adapter.queries
     assert extract_keyword_query(omitted.statement)
     assert parsed.search_queries  # default payload still parses
 
@@ -124,6 +124,7 @@ def test_per_stage_temperatures_are_passed_to_llm(tmp_path: Path) -> None:
     assert by_stage["target"] == [0.3]
     assert by_stage["explore"] == [0.7]
     assert by_stage["falsify"] == [0.1]
+    assert by_stage["prior_art"] == [0.1]
     assert by_stage["compress"] == [0.1]
     assert repair_temps == [0.0]
 
