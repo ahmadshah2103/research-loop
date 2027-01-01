@@ -8,6 +8,7 @@ import pytest
 
 from research_loop.config import ConfigError, load_config, mask_secret, redact_secrets
 from research_loop.config.loader import interpolate_env
+from research_loop.config.models import DEFAULT_CAPS, default_state_caps
 
 
 def test_mask_secret_never_returns_raw_value() -> None:
@@ -123,3 +124,40 @@ providers:
     )
     config = load_config(path, environ={"GEMINI_API_KEYS": "from-env-zzzz9999"})
     assert config.providers[0].api_keys == ["from-env-zzzz9999"]
+    assert config.providers[0].rpd_reset == "pacific_midnight"
+
+
+def test_gemini_env_defaults_use_25_flash_and_pacific_midnight() -> None:
+    config = load_config(environ={"GEMINI_API_KEYS": "g1-aaaa1111"})
+    gemini = config.providers[0]
+    assert gemini.model == "gemini-2.5-flash"
+    assert gemini.rpd_reset == "pacific_midnight"
+
+
+def test_default_living_state_caps_are_compact() -> None:
+    caps = default_state_caps()
+    total_bytes = sum(cap.max_bytes for cap in caps.values())
+    assert 25_000 <= total_bytes <= 30_000
+    for name, cap in caps.items():
+        assert 15 <= cap.max_items <= 20, name
+        assert 4_096 <= cap.max_bytes <= 8_192, name
+        assert DEFAULT_CAPS[name]["max_items"] == cap.max_items
+
+
+def test_example_yaml_gemini_uses_pacific_midnight(tmp_path: Path) -> None:
+    example = Path("config.example.yaml").read_text(encoding="utf-8")
+    path = tmp_path / "config.yaml"
+    path.write_text(example, encoding="utf-8")
+    config = load_config(
+        path,
+        environ={
+            "GEMINI_API_KEY_1": "gemini-key-aaaa1111",
+            "GEMINI_API_KEY_2": "gemini-key-bbbb2222",
+            "GROQ_API_KEY": "groq-key-cccc3333",
+        },
+    )
+    gemini = next(p for p in config.providers if p.type == "gemini")
+    assert gemini.model == "gemini-2.5-flash"
+    assert gemini.rpd_reset == "pacific_midnight"
+    assert config.state.caps["beliefs"].max_items == 20
+    assert config.state.caps["analogies"].max_bytes == 4096

@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 from research_loop.config.models import AppConfig, ProviderConfig
 from research_loop.config.secrets import redact_secrets
+from research_loop.router.adapters.gemini import DEFAULT_MODEL as GEMINI_DEFAULT_MODEL
 from research_loop.router.adapters.gemini import GeminiAdapter
 from research_loop.router.adapters.openai_compat import OpenAICompatibleAdapter
 from research_loop.router.errors import (
@@ -24,9 +27,10 @@ from research_loop.router.errors import (
     TransientError,
     WaitTimeoutError,
 )
-from research_loop.router.headers import utc_midnight_after
+from research_loop.router.headers import rpd_reset_after
 from research_loop.router.pool import KeyState
 from research_loop.router.types import LLMRequest, LLMResponse, ProviderAdapter
+from research_loop.state.atomic import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +53,7 @@ class KeyPoolRouter:
         stop_event: threading.Event | None = None,
         on_wait: WaitCallback | None = None,
         max_wait_seconds: float | None = None,
+        persist_path: str | Path | None = None,
     ) -> None:
         self.config = config
         self.clock_fn: ClockFn = clock_fn or time.time
@@ -66,7 +71,10 @@ class KeyPoolRouter:
         self._adapters: dict[str, ProviderAdapter] = {}
         self._rr_index: dict[str, int] = {}
         self._clients = clients or {}
+        self.persist_path = Path(persist_path) if persist_path is not None else None
         self._build_pool(adapters or {})
+        if self.persist_path is not None and self.persist_path.is_file():
+            self.load_state(self.persist_path)
 
     def close(self) -> None:
         for adapter in self._adapters.values():
@@ -91,6 +99,7 @@ class KeyPoolRouter:
             adapter = self._adapters[key.provider_name]
             now = self.clock_fn()
             key.record_attempt(now)
+            self._persist_if_configured()
             try:
                 response = adapter.complete(request, key.secret)
             except AuthError as exc:
@@ -100,9 +109,11 @@ class KeyPoolRouter:
                     redact_secrets(str(exc), self._secrets),
                 )
                 key.disable()
+                self._persist_if_configured()
                 continue
             except RateLimitError as exc:
                 self._apply_rate_limit(key, exc)
+                self._persist_if_configured()
                 logger.info(
                     "Key %s rate-limited (%s); switching. retry_after=%s",
                     key.key_id,
@@ -117,6 +128,7 @@ class KeyPoolRouter:
                     else self.config.router.transient_cooldown_seconds
                 )
                 key.mark_cooldown(self.clock_fn() + max(0.0, cooldown))
+                self._persist_if_configured()
                 logger.info(
                     "Transient error on key %s; cooling down %.2fs: %s",
                     key.key_id,
@@ -127,6 +139,7 @@ class KeyPoolRouter:
             except ProviderError:
                 raise
             response.key_id = key.key_id
+            self._persist_if_configured()
             return response
 
     def earliest_refill_at(self, now: float | None = None) -> float | None:
@@ -159,6 +172,49 @@ class KeyPoolRouter:
             )
         return rows
 
+    def export_state(self) -> dict[str, Any]:
+        """Return persistable per-key quota state keyed by masked ``key_id``."""
+        keys = {key.key_id: key.export_quota_state() for key in self._keys}
+        payload = {"version": 1, "keys": keys}
+        serialized = json.dumps(payload)
+        leaked = [secret for secret in self._secrets if secret and secret in serialized]
+        if leaked:
+            raise RuntimeError("Refusing to export router state that contains a raw API key")
+        return payload
+
+    def import_state(self, data: dict[str, Any]) -> None:
+        """Restore cooldowns, RPD counters, and disabled flags from *data*."""
+        raw_keys = data.get("keys") if isinstance(data, dict) else None
+        if not isinstance(raw_keys, dict):
+            raise ValueError("Router state must contain a 'keys' mapping")
+        by_id = {key.key_id: key for key in self._keys}
+        for key_id, quota in raw_keys.items():
+            key = by_id.get(str(key_id))
+            if key is None or not isinstance(quota, dict):
+                continue
+            key.import_quota_state(quota)
+
+    def save_state(self, path: str | Path | None = None) -> Path:
+        target = Path(path) if path is not None else self.persist_path
+        if target is None:
+            raise ValueError("No persist path configured for router state")
+        payload = json.dumps(self.export_state(), indent=2, sort_keys=True) + "\n"
+        atomic_write_text(target, payload)
+        return target
+
+    def load_state(self, path: str | Path | None = None) -> None:
+        target = Path(path) if path is not None else self.persist_path
+        if target is None:
+            raise ValueError("No persist path configured for router state")
+        raw = json.loads(Path(target).read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("Router state file must contain a JSON object")
+        self.import_state(raw)
+
+    def _persist_if_configured(self) -> None:
+        if self.persist_path is not None:
+            self.save_state(self.persist_path)
+
     def _build_pool(self, adapters: dict[str, ProviderAdapter]) -> None:
         for provider in self._providers:
             self._adapters[provider.name] = adapters.get(provider.name) or self._make_adapter(
@@ -184,7 +240,7 @@ class KeyPoolRouter:
         if provider.type == "gemini":
             kwargs: dict[str, Any] = {
                 "name": provider.name,
-                "model": provider.model or "gemini-2.0-flash",
+                "model": provider.model or GEMINI_DEFAULT_MODEL,
                 "timeout_seconds": provider.timeout_seconds,
                 "client": client,
                 "clock_fn": self.clock_fn,
@@ -227,7 +283,7 @@ class KeyPoolRouter:
                     key.rpd = max(1, key.daily_count)
                 until = max(ready, now + (exc.retry_after or 0.0))
             else:
-                until = utc_midnight_after(now)
+                until = rpd_reset_after(now, key.rpd_reset)
                 if exc.retry_after is not None:
                     until = max(until, now + exc.retry_after)
             key.mark_cooldown(until)

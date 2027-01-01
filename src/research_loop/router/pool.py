@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from research_loop.config.models import RpdReset
 from research_loop.config.secrets import mask_secret
-from research_loop.router.headers import utc_date_key, utc_midnight_after
+from research_loop.router.headers import rpd_date_key, rpd_reset_after
 
 RPM_WINDOW_SECONDS = 60.0
 DAY_SECONDS = 86_400.0
@@ -49,7 +49,7 @@ class KeyState:
                 self.rpd_timestamps.popleft()
             self.daily_count = len(self.rpd_timestamps)
         else:
-            today = utc_date_key(now)
+            today = rpd_date_key(now, self.rpd_reset)
             if self.daily_date != today:
                 self.daily_date = today
                 self.daily_count = 0
@@ -61,7 +61,7 @@ class KeyState:
             self.rpd_timestamps.append(now)
             self.daily_count = len(self.rpd_timestamps)
         else:
-            self.daily_date = utc_date_key(now)
+            self.daily_date = rpd_date_key(now, self.rpd_reset)
             self.daily_count += 1
 
     def rpm_count(self, now: float) -> int:
@@ -102,7 +102,7 @@ class KeyState:
                     self.rpd_timestamps[0] + DAY_SECONDS if self.rpd_timestamps else now
                 )
             else:
-                rpd_ready = utc_midnight_after(now)
+                rpd_ready = rpd_reset_after(now, self.rpd_reset)
             # If cooldown already extends past reset, keep the later time.
             if rpd_ready > eligible:
                 eligible = rpd_ready
@@ -114,3 +114,25 @@ class KeyState:
 
     def disable(self) -> None:
         self.disabled = True
+
+    def export_quota_state(self) -> dict[str, object]:
+        """Serialize cooldown / RPD / disabled flags. Never includes the raw secret."""
+        return {
+            "disabled": self.disabled,
+            "cooldown_until": self.cooldown_until,
+            "daily_count": self.daily_count,
+            "daily_date": self.daily_date,
+            "rpd_timestamps": list(self.rpd_timestamps),
+        }
+
+    def import_quota_state(self, data: dict[str, object]) -> None:
+        self.disabled = bool(data.get("disabled", False))
+        self.cooldown_until = float(data.get("cooldown_until") or 0.0)
+        self.daily_count = int(data.get("daily_count") or 0)
+        daily_date = data.get("daily_date")
+        self.daily_date = str(daily_date) if daily_date else None
+        raw_stamps = data.get("rpd_timestamps") or []
+        stamps: list[float] = []
+        if isinstance(raw_stamps, list):
+            stamps = [float(ts) for ts in raw_stamps]
+        self.rpd_timestamps = deque(stamps)

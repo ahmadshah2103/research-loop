@@ -8,16 +8,17 @@ from typing import Any, Literal
 from research_loop.config.secrets import mask_secret
 
 ProviderType = Literal["gemini", "openai_compatible"]
-RpdReset = Literal["utc_midnight", "rolling_24h"]
+RpdReset = Literal["utc_midnight", "pacific_midnight", "rolling_24h"]
 
 LIVING_FILES = ("beliefs", "tensions", "analogies", "dead_ends", "discoveries")
 
+# Compact living-state defaults: ~15–20 items and ~4–8 KB per file (~26 KB total).
 DEFAULT_CAPS: dict[str, dict[str, int]] = {
-    "beliefs": {"max_items": 40, "max_bytes": 24_576},
-    "tensions": {"max_items": 30, "max_bytes": 16_384},
-    "analogies": {"max_items": 30, "max_bytes": 16_384},
-    "dead_ends": {"max_items": 40, "max_bytes": 16_384},
-    "discoveries": {"max_items": 50, "max_bytes": 32_768},
+    "beliefs": {"max_items": 20, "max_bytes": 6_144},
+    "tensions": {"max_items": 16, "max_bytes": 5_120},
+    "analogies": {"max_items": 16, "max_bytes": 4_096},
+    "dead_ends": {"max_items": 16, "max_bytes": 5_120},
+    "discoveries": {"max_items": 20, "max_bytes": 6_144},
 }
 
 

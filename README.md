@@ -27,7 +27,8 @@ Milestone 1 ships the substrate: a resilient LLM key-pool router and a crash-saf
 - Typed `LLMRequest` / `LLMResponse` / `ProviderAdapter` interface (system prompt, messages, temperature, max tokens, optional JSON mode).
 - **Gemini adapter** over the Generative Language REST API (`httpx`, no vendor SDK). Parses `429`, `Retry-After` (seconds or HTTP-date), daily vs per-minute quota, `401`/`403`, and `5xx`.
 - **OpenAI-compatible adapter** with arbitrary `base_url` and extra headers (OpenAI, OpenRouter, Groq, Cerebras, local Ollama, …), including `x-ratelimit-reset-*`.
-- Multiple keys per provider, ordered provider fallback, sliding-window RPM, configurable RPD reset (UTC midnight or rolling 24h), and per-key cooldowns.
+- Multiple keys per provider, ordered provider fallback, sliding-window RPM, configurable RPD reset (`utc_midnight`, `pacific_midnight`, or `rolling_24h`), and per-key cooldowns. Gemini defaults to `gemini-2.5-flash` and Pacific midnight, matching Google AI Studio daily quota reset.
+- Optional router state persistence (`export_state()` / `save_state()`) keyed by masked `key_id` so cooldowns, RPD counters, and disabled flags survive restarts without writing raw API keys.
 - Hot-switch to the next eligible key on quota or transient errors. Bad keys are disabled without taking down the pool.
 - When every key is exhausted, compute the earliest refill timestamp and sleep via injectable `clock_fn` / `sleep_fn`. A clear error is raised only if no keys are configured or every key is permanently disabled.
 
@@ -38,6 +39,7 @@ Milestone 1 ships the substrate: a resilient LLM key-pool router and a crash-saf
 - Every write goes to a same-directory temp file, `flush` + `os.fsync()`, then `os.replace()`.
 - Deterministic markdown entries (id, timestamp, content, metadata) that round-trip through parse/render.
 - Adding or updating entries enforces `max_items` and `max_bytes`; overflow is archived before the living file is replaced.
+- Overflow eviction prefers unpinned `resolved` / `superseded` entries, then other unpinned entries, and only then pinned items. Default caps are ~15–20 items and ~4–8 KB per living file.
 
 ## Configuration
 
@@ -48,13 +50,13 @@ providers:
   - name: gemini
     type: gemini
     priority: 0
-    model: gemini-2.0-flash
+    model: gemini-2.5-flash
     api_keys:
       - ${GEMINI_API_KEY_1}
       - ${GEMINI_API_KEY_2}
     rpm: 15
     rpd: 1500
-    rpd_reset: utc_midnight   # or rolling_24h
+    rpd_reset: pacific_midnight   # or utc_midnight / rolling_24h
     timeout_seconds: 60
 
   - name: groq
@@ -72,11 +74,11 @@ providers:
 state:
   workspace_dir: ./workspace
   caps:
-    beliefs: { max_items: 40, max_bytes: 24576 }
-    tensions: { max_items: 30, max_bytes: 16384 }
-    analogies: { max_items: 30, max_bytes: 16384 }
-    dead_ends: { max_items: 40, max_bytes: 16384 }
-    discoveries: { max_items: 50, max_bytes: 32768 }
+    beliefs: { max_items: 20, max_bytes: 6144 }
+    tensions: { max_items: 16, max_bytes: 5120 }
+    analogies: { max_items: 16, max_bytes: 4096 }
+    dead_ends: { max_items: 16, max_bytes: 5120 }
+    discoveries: { max_items: 20, max_bytes: 6144 }
 
 router:
   default_cooldown_seconds: 60

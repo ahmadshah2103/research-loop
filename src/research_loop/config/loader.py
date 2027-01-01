@@ -22,7 +22,7 @@ from research_loop.config.secrets import redact_secrets
 
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _VALID_TYPES = {"gemini", "openai_compatible"}
-_VALID_RPD_RESET = {"utc_midnight", "rolling_24h"}
+_VALID_RPD_RESET = {"utc_midnight", "pacific_midnight", "rolling_24h"}
 
 
 class ConfigError(ValueError):
@@ -81,10 +81,12 @@ def _provider_from_mapping(raw: dict[str, Any], index: int) -> ProviderConfig:
             "expected 'gemini' or 'openai_compatible'"
         )
     name = str(raw.get("name") or ptype).strip()
-    rpd_reset = str(raw.get("rpd_reset") or "utc_midnight")
+    default_reset = "pacific_midnight" if ptype == "gemini" else "utc_midnight"
+    rpd_reset = str(raw.get("rpd_reset") or default_reset)
     if rpd_reset not in _VALID_RPD_RESET:
         raise ConfigError(
-            f"providers[{index}] rpd_reset must be 'utc_midnight' or 'rolling_24h'"
+            f"providers[{index}] rpd_reset must be "
+            "'utc_midnight', 'pacific_midnight', or 'rolling_24h'"
         )
     extra = raw.get("extra_headers") or {}
     if not isinstance(extra, dict):
@@ -93,12 +95,19 @@ def _provider_from_mapping(raw: dict[str, Any], index: int) -> ProviderConfig:
     rpd = raw.get("rpd")
     timeout = raw.get("timeout_seconds", 60)
     typed: ProviderType = "gemini" if ptype == "gemini" else "openai_compatible"
-    reset: RpdReset = "rolling_24h" if rpd_reset == "rolling_24h" else "utc_midnight"
+    reset: RpdReset
+    if rpd_reset == "rolling_24h":
+        reset = "rolling_24h"
+    elif rpd_reset == "pacific_midnight":
+        reset = "pacific_midnight"
+    else:
+        reset = "utc_midnight"
+    default_model = "gemini-2.5-flash" if typed == "gemini" else ""
     return ProviderConfig(
         name=name,
         type=typed,
         api_keys=_as_keys(raw.get("api_keys")),
-        model=str(raw.get("model") or ""),
+        model=str(raw.get("model") or default_model),
         priority=int(raw.get("priority", index)),
         base_url=(str(raw["base_url"]) if raw.get("base_url") else None),
         extra_headers={str(k): str(v) for k, v in extra.items()},
@@ -118,10 +127,11 @@ def _providers_from_env(environ: dict[str, str]) -> list[ProviderConfig]:
                 name="gemini",
                 type="gemini",
                 api_keys=gemini_keys,
-                model=environ.get("GEMINI_MODEL") or "gemini-2.0-flash",
+                model=environ.get("GEMINI_MODEL") or "gemini-2.5-flash",
                 priority=0,
                 rpm=_optional_int(environ.get("GEMINI_RPM")),
                 rpd=_optional_int(environ.get("GEMINI_RPD")),
+                rpd_reset="pacific_midnight",
             )
         )
     openai_keys = _split_keys(

@@ -155,7 +155,7 @@ class StateStore:
         living = list(entries)
 
         while len(living) > cap.max_items:
-            overflow.append(living.pop(0))
+            overflow.append(living.pop(_eviction_index(living)))
 
         while living and document_size(name, living) > cap.max_bytes:
             if len(living) == 1:
@@ -163,7 +163,7 @@ class StateStore:
                 # state so the newest write is not silently dropped. Callers
                 # should keep individual entries within max_bytes.
                 break
-            overflow.append(living.pop(0))
+            overflow.append(living.pop(_eviction_index(living)))
 
         if overflow:
             self._append_archive(name, overflow)
@@ -184,3 +184,34 @@ class StateStore:
     def _check_name(self, name: str) -> None:
         if name not in LIVING_FILES:
             raise ValueError(f"Unknown living file {name!r}; expected one of {LIVING_FILES}")
+
+
+_RESOLVED_STATUSES = {"resolved", "superseded"}
+
+
+def _is_pinned(entry: Entry) -> bool:
+    value = entry.metadata.get("pinned")
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "1", "yes"}
+    return False
+
+
+def _entry_status(entry: Entry) -> str:
+    return str(entry.metadata.get("status") or "").strip().lower()
+
+
+def _eviction_index(entries: list[Entry]) -> int:
+    """Pick the next overflow victim.
+
+    Order: oldest unpinned resolved/superseded, then oldest other unpinned,
+    then oldest pinned if every remaining entry is pinned.
+    """
+    for index, entry in enumerate(entries):
+        if not _is_pinned(entry) and _entry_status(entry) in _RESOLVED_STATUSES:
+            return index
+    for index, entry in enumerate(entries):
+        if not _is_pinned(entry):
+            return index
+    return 0

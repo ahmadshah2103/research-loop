@@ -21,7 +21,7 @@ from research_loop.router.headers import (
 from research_loop.router.types import LLMRequest, LLMResponse
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
-DEFAULT_MODEL = "gemini-2.0-flash"
+DEFAULT_MODEL = "gemini-2.5-flash"
 
 
 class GeminiAdapter:

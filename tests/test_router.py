@@ -15,7 +15,7 @@ from research_loop.router import (
     RouterStoppedError,
     WaitTimeoutError,
 )
-from research_loop.router.headers import utc_midnight_after
+from research_loop.router.headers import pacific_midnight_after, utc_midnight_after
 from tests.conftest import (
     FakeClock,
     gemini_quota_body,
@@ -369,3 +369,103 @@ def test_openai_keys_rotate_on_429(clock: FakeClock) -> None:
     response = router.complete(LLMRequest(prompt="discover"))
     assert response.text == "second-key"
     assert calls == [OPENAI_A, OPENAI_B]
+
+
+def test_gemini_pacific_midnight_rpd_sleep(clock: FakeClock) -> None:
+    handler, calls = _gemini_handler(
+        {
+            GEMINI_A: [
+                (429, gemini_quota_body(daily=True, retry_delay=None), None),
+                (200, gemini_success("after-pacific-reset"), None),
+            ],
+        }
+    )
+    config = make_config(
+        gemini_keys=[GEMINI_A],
+        gemini_rpm=None,
+        gemini_rpd=10,
+        rpd_reset="pacific_midnight",
+    )
+    router = KeyPoolRouter(
+        config,
+        clients={"gemini": mock_client(handler)},
+        clock_fn=clock.time,
+        sleep_fn=clock.sleep,
+    )
+    response = router.complete(LLMRequest(prompt="discover"))
+    assert response.text == "after-pacific-reset"
+    expected = pacific_midnight_after(1_700_000_000.0) - 1_700_000_000.0
+    utc_wait = utc_midnight_after(1_700_000_000.0) - 1_700_000_000.0
+    assert clock.sleeps == [pytest.approx(expected)]
+    assert expected != utc_wait
+    assert calls == [GEMINI_A, GEMINI_A]
+
+
+def test_router_state_round_trip_without_secret_leak(
+    clock: FakeClock, tmp_path
+) -> None:
+    persist = tmp_path / "router_state.json"
+    handler, _calls = _gemini_handler(
+        {
+            GEMINI_A: [(401, {"error": {"message": "API key not valid"}}, None)],
+            GEMINI_B: [(429, gemini_quota_body(daily=False), {"Retry-After": "25"})],
+        }
+    )
+    config = make_config(
+        gemini_keys=[GEMINI_A, GEMINI_B],
+        gemini_rpm=None,
+        gemini_rpd=50,
+        rpd_reset="pacific_midnight",
+    )
+    router = KeyPoolRouter(
+        config,
+        clients={"gemini": mock_client(handler)},
+        clock_fn=clock.time,
+        sleep_fn=clock.sleep,
+        persist_path=persist,
+        max_wait_seconds=1,
+    )
+    with pytest.raises(WaitTimeoutError):
+        router.complete(LLMRequest(prompt="discover"))
+
+    exported = router.export_state()
+    blob = persist.read_text(encoding="utf-8")
+    assert GEMINI_A not in blob
+    assert GEMINI_B not in blob
+    assert GEMINI_A not in str(exported)
+    assert GEMINI_B not in str(exported)
+    assert all(GEMINI_A not in key_id and GEMINI_B not in key_id for key_id in exported["keys"])
+
+    disabled = [row for row in exported["keys"].values() if row["disabled"]]
+    assert len(disabled) == 1
+    cooled = [
+        row for row in exported["keys"].values() if row["cooldown_until"] > clock.time()
+    ]
+    assert cooled
+    assert any(row["daily_count"] >= 1 for row in exported["keys"].values())
+    assert any(row["daily_date"] for row in exported["keys"].values())
+
+    restored = KeyPoolRouter(
+        config,
+        clients={"gemini": mock_client(lambda r: httpx.Response(500))},
+        clock_fn=clock.time,
+        sleep_fn=clock.sleep,
+        persist_path=persist,
+    )
+    snap = restored.snapshot()
+    assert sum(1 for row in snap if row["disabled"]) == 1
+    assert any(row["rpd_count"] >= 1 for row in snap)
+    assert any(row["cooldown_until"] > clock.time() for row in snap)
+
+    fresh = KeyPoolRouter(
+        config,
+        clients={"gemini": mock_client(lambda r: httpx.Response(500))},
+        clock_fn=clock.time,
+        sleep_fn=clock.sleep,
+    )
+    fresh.import_state(exported)
+    assert sum(1 for row in fresh.snapshot() if row["disabled"]) == 1
+    fresh.save_state(tmp_path / "copy.json")
+    copied = (tmp_path / "copy.json").read_text(encoding="utf-8")
+    assert GEMINI_A not in copied
+    assert GEMINI_B not in copied

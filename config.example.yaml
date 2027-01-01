@@ -2,13 +2,13 @@ providers:
   - name: gemini
     type: gemini
     priority: 0
-    model: gemini-2.0-flash
+    model: gemini-2.5-flash
     api_keys:
       - ${GEMINI_API_KEY_1}
       - ${GEMINI_API_KEY_2}
     rpm: 15
     rpd: 1500
-    rpd_reset: utc_midnight
+    rpd_reset: pacific_midnight
     timeout_seconds: 60
 
   - name: groq
@@ -37,20 +37,20 @@ state:
   workspace_dir: ./workspace
   caps:
     beliefs:
-      max_items: 40
-      max_bytes: 24576
+      max_items: 20
+      max_bytes: 6144
     tensions:
-      max_items: 30
-      max_bytes: 16384
+      max_items: 16
+      max_bytes: 5120
     analogies:
-      max_items: 30
-      max_bytes: 16384
+      max_items: 16
+      max_bytes: 4096
     dead_ends:
-      max_items: 40
-      max_bytes: 16384
+      max_items: 16
+      max_bytes: 5120
     discoveries:
-      max_items: 50
-      max_bytes: 32768
+      max_items: 20
+      max_bytes: 6144
 
 router:
   default_cooldown_seconds: 60

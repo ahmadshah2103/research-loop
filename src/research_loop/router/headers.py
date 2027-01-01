@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 _DURATION_RE = re.compile(
     r"^(?:(?P<hours>\d+(?:\.\d+)?)h)?"
@@ -191,12 +192,43 @@ def _flatten(parts: Any) -> list[str]:
     return out
 
 
+PACIFIC_TZ = ZoneInfo("America/Los_Angeles")
+
+
 def utc_midnight_after(now: float) -> float:
-    """Unix timestamp of the next UTC midnight strictly after *now* (or equal if exactly midnight)."""
+    """Unix timestamp of the next UTC midnight after the current UTC calendar day."""
     dt = datetime.fromtimestamp(now, tz=UTC)
     midnight = datetime(dt.year, dt.month, dt.day, tzinfo=UTC)
     return midnight.timestamp() + 86_400
 
 
+def pacific_midnight_after(now: float) -> float:
+    """Unix timestamp of the next America/Los_Angeles midnight after *now*.
+
+    Uses the Pacific calendar date so DST transitions (23h / 25h days) stay correct.
+    """
+    dt = datetime.fromtimestamp(now, tz=PACIFIC_TZ)
+    next_day = dt.date() + timedelta(days=1)
+    midnight = datetime(next_day.year, next_day.month, next_day.day, tzinfo=PACIFIC_TZ)
+    return midnight.timestamp()
+
+
+def rpd_reset_after(now: float, mode: str) -> float:
+    """Next daily-quota reset timestamp for a calendar-based RPD mode."""
+    if mode == "pacific_midnight":
+        return pacific_midnight_after(now)
+    return utc_midnight_after(now)
+
+
 def utc_date_key(now: float) -> str:
     return datetime.fromtimestamp(now, tz=UTC).strftime("%Y-%m-%d")
+
+
+def pacific_date_key(now: float) -> str:
+    return datetime.fromtimestamp(now, tz=PACIFIC_TZ).strftime("%Y-%m-%d")
+
+
+def rpd_date_key(now: float, mode: str) -> str:
+    if mode == "pacific_midnight":
+        return pacific_date_key(now)
+    return utc_date_key(now)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from research_loop.config.models import FileCap
+from research_loop.config.models import FileCap, default_state_caps
 from research_loop.state import Checkpoint, StateStore, parse_document, render_document
 from research_loop.state.atomic import atomic_write_text
 from research_loop.state.markdown import Entry
@@ -178,6 +178,99 @@ def test_max_bytes_cap_archives_until_under_limit(tmp_path: Path) -> None:
     assert set(living_ids + archived_ids) == {"d1", "d2", "d3"}
     # Newest entry is retained in living state.
     assert living_ids[-1] == "d3"
+
+
+def test_smart_eviction_prefers_resolved_then_unpinned_and_keeps_pinned(
+    tmp_path: Path,
+) -> None:
+    caps = {"beliefs": FileCap(max_items=3, max_bytes=50_000)}
+    store = StateStore(tmp_path / "ws", caps=caps)
+    store.add_entry(
+        "beliefs",
+        "Foundational pinned belief.",
+        entry_id="b_pinned",
+        timestamp="2027-01-01T00:00:00Z",
+        metadata={"pinned": True, "status": "active"},
+    )
+    store.add_entry(
+        "beliefs",
+        "Old resolved belief.",
+        entry_id="b_resolved",
+        timestamp="2027-01-01T00:01:00Z",
+        metadata={"status": "resolved"},
+    )
+    store.add_entry(
+        "beliefs",
+        "Active unpinned belief.",
+        entry_id="b_active",
+        timestamp="2027-01-01T00:02:00Z",
+        metadata={"status": "active"},
+    )
+    store.add_entry(
+        "beliefs",
+        "Newest belief.",
+        entry_id="b_new",
+        timestamp="2027-01-01T00:03:00Z",
+        metadata={"status": "active"},
+    )
+    living_ids = [e.id for e in store.read_entries("beliefs")]
+    archived_ids = [e.id for e in store.read_archive("beliefs")]
+    assert living_ids == ["b_pinned", "b_active", "b_new"]
+    assert archived_ids == ["b_resolved"]
+
+    store.add_entry(
+        "beliefs",
+        "Another newest belief.",
+        entry_id="b_newer",
+        timestamp="2027-01-01T00:04:00Z",
+        metadata={"status": "active"},
+    )
+    # Next overflow should drop the remaining unpinned active entry, not the pinned one.
+    living_ids = [e.id for e in store.read_entries("beliefs")]
+    archived_ids = [e.id for e in store.read_archive("beliefs")]
+    assert "b_pinned" in living_ids
+    assert "b_active" not in living_ids
+    assert "b_active" in archived_ids
+    assert living_ids[-1] == "b_newer"
+
+
+def test_smart_eviction_falls_back_to_oldest_pinned_when_all_pinned(
+    tmp_path: Path,
+) -> None:
+    caps = {"tensions": FileCap(max_items=2, max_bytes=50_000)}
+    store = StateStore(tmp_path / "ws", caps=caps)
+    store.add_entry(
+        "tensions",
+        "Pinned one",
+        entry_id="p1",
+        metadata={"pinned": True, "status": "open"},
+    )
+    store.add_entry(
+        "tensions",
+        "Pinned two",
+        entry_id="p2",
+        metadata={"pinned": True, "status": "resolved"},
+    )
+    store.add_entry(
+        "tensions",
+        "Pinned three",
+        entry_id="p3",
+        metadata={"pinned": True, "status": "open"},
+    )
+    living_ids = [e.id for e in store.read_entries("tensions")]
+    archived_ids = [e.id for e in store.read_archive("tensions")]
+    assert living_ids == ["p2", "p3"]
+    assert archived_ids == ["p1"]
+
+
+def test_default_store_caps_match_compact_defaults(tmp_path: Path) -> None:
+    store = StateStore(tmp_path / "ws")
+    expected = default_state_caps()
+    for name, cap in expected.items():
+        assert store.caps[name].max_items == cap.max_items
+        assert store.caps[name].max_bytes == cap.max_bytes
+        assert 15 <= store.caps[name].max_items <= 20
+        assert 4_096 <= store.caps[name].max_bytes <= 8_192
 
 
 def test_checkpoint_invalid_stage_rejected() -> None:

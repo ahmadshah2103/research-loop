@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from research_loop.router.headers import (
     classify_quota_kind,
     gemini_retry_after_and_quota,
     openai_retry_after,
+    pacific_midnight_after,
     parse_reset_header,
     parse_retry_after,
+    rpd_reset_after,
     utc_midnight_after,
 )
 from tests.conftest import FakeClock, gemini_quota_body
@@ -67,3 +72,33 @@ def test_utc_midnight_after_is_next_day() -> None:
     nxt = utc_midnight_after(now)
     assert nxt > now
     assert nxt - now < 86_400
+
+
+def test_pacific_midnight_after_is_not_utc_midnight() -> None:
+    # 2023-11-14 22:13:20 UTC == 14:13:20 PST
+    now = 1_700_000_000.0
+    pacific = pacific_midnight_after(now)
+    utc = utc_midnight_after(now)
+    assert pacific != utc
+    reset = datetime.fromtimestamp(pacific, tz=ZoneInfo("America/Los_Angeles"))
+    assert reset.hour == 0 and reset.minute == 0 and reset.second == 0
+    assert reset.day == 15
+    assert pacific > utc
+    assert rpd_reset_after(now, "pacific_midnight") == pacific
+
+
+def test_pacific_midnight_handles_dst_spring_and_fall() -> None:
+    pacific = ZoneInfo("America/Los_Angeles")
+    spring = datetime(2024, 3, 10, 1, 30, tzinfo=pacific).timestamp()
+    spring_reset = pacific_midnight_after(spring)
+    spring_dt = datetime.fromtimestamp(spring_reset, tz=pacific)
+    assert spring_dt == datetime(2024, 3, 11, 0, 0, tzinfo=pacific)
+    # Spring-forward day is 23 hours long.
+    assert 21 * 3600 < (spring_reset - spring) < 23 * 3600
+
+    fall = datetime(2024, 11, 3, 0, 30, tzinfo=pacific).timestamp()
+    fall_reset = pacific_midnight_after(fall)
+    fall_dt = datetime.fromtimestamp(fall_reset, tz=pacific)
+    assert fall_dt == datetime(2024, 11, 4, 0, 0, tzinfo=pacific)
+    # Fall-back day is 25 hours long.
+    assert 24 * 3600 < (fall_reset - fall) < 26 * 3600
