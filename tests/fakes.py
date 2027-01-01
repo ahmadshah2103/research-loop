@@ -156,7 +156,13 @@ class FakeLLM:
             text = payload
         else:
             text = json.dumps(payload)
-        return LLMResponse(text=text, model="fake", provider="fake", key_id="fake")
+        return LLMResponse(
+            text=text,
+            model="fake",
+            provider="fake",
+            key_id="fake",
+            usage={"prompt_tokens": 11, "completion_tokens": 7},
+        )
 
 
 class FakeSearchAdapter:

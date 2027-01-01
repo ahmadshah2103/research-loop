@@ -84,6 +84,18 @@ def clock() -> FakeClock:
     return FakeClock()
 
 
+@pytest.fixture(autouse=True)
+def isolate_local_secrets(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests from reading or writing the developer's real API-key store."""
+    config_dir = tmp_path_factory.mktemp("rl-config")
+    data_dir = tmp_path_factory.mktemp("rl-data")
+    monkeypatch.setenv("RESEARCH_LOOP_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("RESEARCH_LOOP_SECRETS_PATH", str(config_dir / "secrets.json"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_dir.parent))
+    monkeypatch.setenv("XDG_DATA_HOME", str(data_dir))
+    monkeypatch.setenv("RESEARCH_LOOP_PROJECTS_DIR", str(data_dir / "projects"))
+
+
 def make_config(
     *,
     gemini_keys: list[str] | None = None,

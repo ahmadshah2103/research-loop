@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 
-def atomic_write_bytes(path: Path | str, data: bytes) -> None:
+def atomic_write_bytes(path: Path | str, data: bytes, *, mode: int | None = None) -> None:
     """Write *data* to *path* atomically.
 
     The payload is written to a temporary file in the same directory, flushed
@@ -23,12 +23,16 @@ def atomic_write_bytes(path: Path | str, data: bytes) -> None:
     )
     tmp_path = Path(tmp_name)
     try:
+        if mode is not None:
+            os.fchmod(fd, mode)
         with os.fdopen(fd, "wb") as handle:
             fd = -1
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, target)
+        if mode is not None:
+            os.chmod(target, mode)
         _fsync_directory(target.parent)
     except Exception:
         if fd >= 0:
@@ -43,8 +47,14 @@ def atomic_write_bytes(path: Path | str, data: bytes) -> None:
         raise
 
 
-def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -> None:
-    atomic_write_bytes(path, text.encode(encoding))
+def atomic_write_text(
+    path: Path | str,
+    text: str,
+    *,
+    encoding: str = "utf-8",
+    mode: int | None = None,
+) -> None:
+    atomic_write_bytes(path, text.encode(encoding), mode=mode)
 
 
 def _fsync_directory(directory: Path) -> None:
