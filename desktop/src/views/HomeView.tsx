@@ -1,9 +1,8 @@
 import type { Escalation, EscalationDecision, ProjectSummary } from "../api/types";
 import { EscalationsPanel } from "../components/EscalationsPanel";
-import { StatusBadge } from "../components/StatusBadge";
-import { ActionButton, Button } from "../components/spectrum/Button";
+import { StatusDot } from "../components/StatusDot";
+import { ActionButton } from "../components/spectrum/Button";
 import { InlineAlert } from "../components/spectrum/InlineAlert";
-import { StatusLight } from "../components/spectrum/StatusLight";
 import { TableView } from "../components/spectrum/TableView";
 import {
   canContinue,
@@ -20,12 +19,31 @@ interface Props {
   busyAction: string | null;
   hasLlmKey: boolean;
   preview: boolean;
+  approvalsOnly?: boolean;
   onOpen: (id: string) => void;
-  onNew: () => void;
   onStart: (id: string) => void;
   onStop: (id: string) => void;
   onContinue: (id: string) => void;
   onResolveEscalation: (id: string, decision: EscalationDecision) => void;
+}
+
+function quickAction(project: ProjectSummary): "start" | "stop" | "continue" | null {
+  if (canStop(project.status) && project.status === "running") {
+    return "stop";
+  }
+  if (canContinue(project.status) && project.status === "paused") {
+    return "continue";
+  }
+  if (canStart(project.status)) {
+    return "start";
+  }
+  if (canStop(project.status)) {
+    return "stop";
+  }
+  if (canContinue(project.status)) {
+    return "continue";
+  }
+  return null;
 }
 
 export function HomeView({
@@ -34,104 +52,135 @@ export function HomeView({
   busyAction,
   hasLlmKey,
   preview,
+  approvalsOnly = false,
   onOpen,
-  onNew,
   onStart,
   onStop,
   onContinue,
   onResolveEscalation,
 }: Props) {
+  const pending = escalations.filter((item) => item.status === "pending");
+
   return (
-    <section>
-      <div className="page-head">
-        <div>
-          <h1>Research projects</h1>
-          <p>Each row is a live 24/7 loop. Open a project to inspect searches, sources, and blockers.</p>
+    <section className="canvas-page">
+      <header className="canvas-topbar">
+        <div className="canvas-title">
+          <h1>{approvalsOnly ? "Approvals" : "Research"}</h1>
+          <p className="muted">
+            {approvalsOnly
+              ? "Pending MCP safety requests stay queued until you approve or deny them."
+              : `${projects.length} project${projects.length === 1 ? "" : "s"}`}
+          </p>
         </div>
-        <Button variant="accent" onClick={onNew}>
-          New Research
-        </Button>
+      </header>
+
+      <div className="canvas-body">
+        {!hasLlmKey && !preview ? (
+          <InlineAlert variant="neutral" heading="API key required">
+            Add a Gemini or OpenAI-compatible API key in Settings to start runs.
+          </InlineAlert>
+        ) : null}
+
+        <EscalationsPanel
+          escalations={escalations}
+          projects={projects}
+          busyAction={busyAction}
+          onResolve={onResolveEscalation}
+        />
+
+        {approvalsOnly && pending.length === 0 ? (
+          <div className="empty">No pending MCP escalations.</div>
+        ) : null}
+
+        {approvalsOnly ? null : (
+          <TableView
+            isEmpty={projects.length === 0}
+            empty={<div className="empty">No research projects yet. Create one from the sidebar.</div>}
+          >
+            <table className="projects">
+              <thead>
+                <tr>
+                  <th>Status</th>
+                  <th>Topic</th>
+                  <th>Cycle</th>
+                  <th>Time</th>
+                  <th>Tokens</th>
+                  <th>Error rate</th>
+                  <th>Blockers</th>
+                  <th>Quick Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {projects.map((project) => {
+                  const action = quickAction(project);
+                  const locked = !hasLlmKey && !preview;
+                  return (
+                    <tr key={project.id} onClick={() => onOpen(project.id)}>
+                      <td>
+                        <StatusDot status={project.status} />
+                      </td>
+                      <td>
+                        <div className="project-name">
+                          <strong>{project.name}</strong>
+                          <span>{project.topic || "No topic yet"}</span>
+                        </div>
+                      </td>
+                      <td className="mono">{project.current_cycle}</td>
+                      <td className="mono">{formatElapsed(project.elapsed_seconds)}</td>
+                      <td className="mono">{formatTokens(project.tokens_burned)}</td>
+                      <td className="mono">{formatErrorRate(project.error_rate)}</td>
+                      <td className="mono">
+                        {project.blockers.length > 0 ? (
+                          <span className="blocker-count">{project.blockers.length}</span>
+                        ) : (
+                          <span className="faint">0</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="row-actions">
+                          {action === "start" ? (
+                            <ActionButton
+                              disabled={busyAction !== null || locked}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onStart(project.id);
+                              }}
+                            >
+                              Start
+                            </ActionButton>
+                          ) : null}
+                          {action === "stop" ? (
+                            <ActionButton
+                              disabled={busyAction !== null}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onStop(project.id);
+                              }}
+                            >
+                              Stop
+                            </ActionButton>
+                          ) : null}
+                          {action === "continue" ? (
+                            <ActionButton
+                              disabled={busyAction !== null || locked}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onContinue(project.id);
+                              }}
+                            >
+                              Continue
+                            </ActionButton>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </TableView>
+        )}
       </div>
-      {!hasLlmKey && !preview ? (
-        <InlineAlert variant="notice" heading="API key required">
-          Add a Gemini or OpenAI-compatible API key to start runs.
-        </InlineAlert>
-      ) : null}
-      <EscalationsPanel
-        escalations={escalations}
-        projects={projects}
-        busyAction={busyAction}
-        onResolve={onResolveEscalation}
-      />
-      <TableView
-        isEmpty={projects.length === 0}
-        empty={<div className="empty">No research projects yet. Create one to start a loop.</div>}
-      >
-        <table className="projects">
-          <thead>
-            <tr>
-              <th>Project</th>
-              <th>Status</th>
-              <th>Cycle / stage</th>
-              <th>Elapsed</th>
-              <th>Tokens</th>
-              <th>Error rate</th>
-              <th>Blockers</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {projects.map((project) => (
-              <tr key={project.id} onClick={() => onOpen(project.id)}>
-                <td>
-                  <div className="project-name">
-                    <strong>{project.name}</strong>
-                    <span>{project.topic || "No topic yet"}</span>
-                  </div>
-                </td>
-                <td>
-                  <StatusBadge status={project.status} />
-                </td>
-                <td className="mono">
-                  {project.current_cycle} · {project.current_stage}
-                </td>
-                <td className="mono">{formatElapsed(project.elapsed_seconds)}</td>
-                <td className="mono">{formatTokens(project.tokens_burned)}</td>
-                <td className="mono">{formatErrorRate(project.error_rate)}</td>
-                <td>
-                  {project.blockers.length > 0 ? (
-                    <StatusLight variant="negative">{project.blockers.length}</StatusLight>
-                  ) : (
-                    <span className="faint">0</span>
-                  )}
-                </td>
-                <td>
-                  <div className="row-actions" onClick={(event) => event.stopPropagation()}>
-                    <ActionButton
-                      disabled={!canStart(project.status) || busyAction !== null || (!hasLlmKey && !preview)}
-                      onClick={() => onStart(project.id)}
-                    >
-                      Start
-                    </ActionButton>
-                    <ActionButton
-                      disabled={!canStop(project.status) || busyAction !== null}
-                      onClick={() => onStop(project.id)}
-                    >
-                      Stop
-                    </ActionButton>
-                    <ActionButton
-                      disabled={!canContinue(project.status) || busyAction !== null || (!hasLlmKey && !preview)}
-                      onClick={() => onContinue(project.id)}
-                    >
-                      Continue
-                    </ActionButton>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </TableView>
     </section>
   );
 }

@@ -45,7 +45,7 @@ export function SettingsDrawer({ open, keys, busy, preview, onClose, onSave }: P
           <section className="provider-card" key={provider.id}>
             <header>
               <strong>{provider.label}</strong>
-              <StatusLight variant={status?.configured ? "positive" : "neutral"}>
+              <StatusLight variant="neutral">
                 {status?.configured
                   ? `${status.key_count} saved · ${status.masked_preview ?? "configured"}`
                   : "Not configured"}
