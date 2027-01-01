@@ -46,7 +46,7 @@ Search still works with **zero search API keys** via arXiv, OpenAlex, and DuckDu
 
 Without `CONTEXT_DEV_API_KEY`, the search router uses arXiv first, then the open-web fallback (DuckDuckGo HTML/lite → OpenAlex → Wikipedia). DuckDuckGo sometimes answers cloud IPs with HTTP 202/403 challenge pages; that miss is ignored and OpenAlex still runs.
 
-YAML `${ENV_VAR}` interpolation is supported. See [`config.example.yaml`](config.example.yaml) and [`examples/filtered-ann/config.yaml`](examples/filtered-ann/config.yaml).
+YAML `${ENV_VAR}` interpolation is supported. See [`config.example.yaml`](config.example.yaml) and [`examples/filtered-ann/config.example.yaml`](examples/filtered-ann/config.example.yaml).
 
 ## Filtered ANN benchmark
 

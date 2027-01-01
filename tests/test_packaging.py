@@ -32,7 +32,7 @@ def test_filtered_ann_brief_covers_required_topics() -> None:
     ]
     missing = [item for item in required if item not in brief]
     assert missing == []
-    config = (ROOT / "examples" / "filtered-ann" / "config.yaml").read_text(encoding="utf-8")
+    config = (ROOT / "examples" / "filtered-ann" / "config.example.yaml").read_text(encoding="utf-8")
     assert "GEMINI_API_KEYS" in config
 
 
