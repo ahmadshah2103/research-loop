@@ -307,6 +307,12 @@ def _parse_loop(raw: Any) -> LoopConfig:
     if isinstance(persist, str):
         persist = persist.strip().lower() in {"1", "true", "yes", "on"}
     try:
+        temperatures = data.get("temperatures") or {}
+        if temperatures and not isinstance(temperatures, dict):
+            raise ConfigError("loop.temperatures must be a mapping")
+        parsed_temps = {
+            str(key): float(value) for key, value in dict(temperatures).items()
+        }
         return LoopConfig(
             dry_cycle_threshold=int(data.get("dry_cycle_threshold", 3)),
             max_json_retries=int(data.get("max_json_retries", 2)),
@@ -314,6 +320,7 @@ def _parse_loop(raw: Any) -> LoopConfig:
             falsify_queries=int(data.get("falsify_queries", 1)),
             persist_router_state=bool(persist),
             daemon_idle_seconds=float(data.get("daemon_idle_seconds", 1.0)),
+            temperatures=parsed_temps,
         )
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc

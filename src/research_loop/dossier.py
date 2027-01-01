@@ -4,6 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from research_loop.loop.grounding import (
+    canonicalize_observed,
+    collect_living_urls,
+    filter_url_list,
+    strip_ungrounded_urls,
+)
 from research_loop.search.urls import extract_http_urls
 from research_loop.state.markdown import Entry
 from research_loop.state.store import StateStore
@@ -27,8 +33,10 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
     tensions = store.read_entries("tensions")
     discoveries = store.read_entries("discoveries")
 
+    allowed = _dossier_allowed_urls(store, checkpoint.metadata.get("grounded_urls"))
     citations = _citation_index(
-        beliefs + archived_beliefs + analogies + archived_analogies + dead_ends + tensions + discoveries
+        beliefs + archived_beliefs + analogies + archived_analogies + dead_ends + tensions + discoveries,
+        allowed,
     )
 
     lines: list[str] = [
@@ -55,9 +63,9 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
         "### Living beliefs",
         "",
     ]
-    lines.extend(_render_entries(beliefs) or ["_(none)_", ""])
+    lines.extend(_render_entries(beliefs, allowed) or ["_(none)_", ""])
     lines.extend(["### Archived / superseded beliefs", ""])
-    lines.extend(_render_entries(archived_beliefs) or ["_(none)_", ""])
+    lines.extend(_render_entries(archived_beliefs, allowed) or ["_(none)_", ""])
     lines.extend(["## Surviving structural analogies", ""])
     surviving = [
         entry
@@ -67,7 +75,8 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
     if surviving:
         for entry in surviving:
             breaks = entry.metadata.get("where_it_breaks") or _extract_breaks(entry.content)
-            lines.append(f"- `{entry.id}` {entry.content.strip()}")
+            content, _ = strip_ungrounded_urls(entry.content.strip(), allowed)
+            lines.append(f"- `{entry.id}` {content}")
             lines.append(f"  - where_it_breaks: {breaks or '(missing)'}")
         lines.append("")
     else:
@@ -76,11 +85,13 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
     if dead_ends:
         for entry in dead_ends:
             killed = entry.metadata.get("what_killed_it") or _extract_killed(entry.content)
-            sources = entry.metadata.get("sources") or extract_http_urls(entry.content)
-            lines.append(f"- `{entry.id}` {entry.content.strip()}")
+            raw_sources = entry.metadata.get("sources") or extract_http_urls(entry.content)
+            sources, _ = filter_url_list([str(s) for s in raw_sources], allowed)
+            content, _ = strip_ungrounded_urls(entry.content.strip(), allowed)
+            lines.append(f"- `{entry.id}` {content}")
             lines.append(f"  - what killed it: {killed or '(unspecified)'}")
             if sources:
-                lines.append(f"  - sources: {', '.join(str(s) for s in sources)}")
+                lines.append(f"  - sources: {', '.join(sources)}")
         lines.append("")
     else:
         lines.extend(["_(none)_", ""])
@@ -90,7 +101,7 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
         for entry in tensions
         if str(entry.metadata.get("status") or "open").lower() in {"", "open", "active"}
     ]
-    lines.extend(_render_entries(open_tensions) or ["_(none)_", ""])
+    lines.extend(_render_entries(open_tensions, allowed) or ["_(none)_", ""])
     lines.extend(["## Concrete experiment proposals", ""])
     proposals = _experiment_proposals(discoveries, open_tensions)
     if proposals:
@@ -112,19 +123,20 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
     return target
 
 
-def _render_entries(entries: list[Entry]) -> list[str]:
+def _render_entries(entries: list[Entry], allowed: set[str]) -> list[str]:
     if not entries:
         return []
     lines: list[str] = []
     for entry in entries:
         status = entry.metadata.get("status") or ""
         suffix = f" ({status})" if status else ""
-        lines.append(f"- `{entry.id}`{suffix} {entry.content.strip()}")
+        content, _ = strip_ungrounded_urls(entry.content.strip(), allowed)
+        lines.append(f"- `{entry.id}`{suffix} {content}")
     lines.append("")
     return lines
 
 
-def _citation_index(entries: list[Entry]) -> list[str]:
+def _citation_index(entries: list[Entry], allowed: set[str]) -> list[str]:
     seen: set[str] = set()
     urls: list[str] = []
     for entry in entries:
@@ -135,17 +147,25 @@ def _citation_index(entries: list[Entry]) -> list[str]:
         elif meta_sources:
             blobs.append(str(meta_sources))
         for blob in blobs:
-            for url in extract_http_urls(blob):
+            kept, _ = filter_url_list(extract_http_urls(blob), allowed)
+            for url in kept:
                 if url not in seen:
                     seen.add(url)
                     urls.append(url)
-            if blob.startswith("http") and blob not in seen:
-                found = extract_http_urls(blob)
-                for url in found:
-                    if url not in seen:
-                        seen.add(url)
-                        urls.append(url)
     return urls
+
+
+def _dossier_allowed_urls(store: StateStore, grounded: object) -> set[str]:
+    recorded: set[str] = set()
+    if isinstance(grounded, list):
+        for url in grounded:
+            canon = canonicalize_observed(str(url))
+            if canon:
+                recorded.add(canon)
+    if recorded:
+        return recorded
+    # Workspaces that have not completed a grounded cycle still render stored citations.
+    return collect_living_urls(store)
 
 
 def _experiment_proposals(discoveries: list[Entry], tensions: list[Entry]) -> list[str]:

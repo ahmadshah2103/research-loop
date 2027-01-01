@@ -59,11 +59,11 @@ Milestone 1 shipped the substrate: a resilient LLM key-pool router and a crash-s
 Each cycle checkpoints after every stage in `state.json` so a crash resumes at the next stage without repeating completed work.
 
 1. **Target** — read living state + `brief.md` and pick **one** falsifiable hypothesis or unresolved tension. If `dry_cycles >= 3`, force a zoom-out / lateral pivot.
-2. **Explore / Associate** — bounded grounded search (default 2 queries), optional page fetches, prediction errors, and structural analogies. Every analogy must include `where_it_breaks`.
-3. **Cold Skeptic / Falsifier** — separate adversarial LLM call. Verdict is `survives`, `narrowed`, or `falsified`. Falsifications record *what killed it* (with URLs) in `dead_ends.md`. May spend one remaining query on a counterexample search.
+2. **Explore / Associate** — bounded grounded search using Stage 1 keyword `search_queries` (default 2), optional page fetches, prediction errors, and structural analogies. Every analogy must include `where_it_breaks`.
+3. **Cold Skeptic / Falsifier** — separate adversarial LLM call. Verdict is `survives`, `narrowed`, or `falsified`. Falsifications record *what killed it* (with URLs) in `dead_ends.md`. May spend one remaining query on `falsification_query`.
 4. **Compress** — update living files (`status: resolved` / `superseded`, `pinned` as needed), track `dry_cycles`, advance `cycle_number`, reset stage to `idle`, and persist router state when configured.
 
-LLM JSON is parsed defensively: markdown fences are stripped, required fields are validated, and malformed payloads are retried/repaired.
+LLM JSON is parsed defensively: markdown fences are stripped, required fields are validated, and malformed payloads are retried/repaired. Each stage uses its own temperature (`target=0.3`, `explore=0.7`, `falsify=0.1`, `repair=0.0`). URLs that never appeared in the cycle's search/fetch evidence are stripped before living-state writes and dossier rendering.
 
 ### CLI
 
@@ -138,6 +138,12 @@ loop:
   explore_queries: 2
   falsify_queries: 1
   persist_router_state: true
+  temperatures:
+    target: 0.3
+    explore: 0.7
+    falsify: 0.1
+    compress: 0.2
+    repair: 0.0
 ```
 
 Environment fallbacks (comma-separated keys):

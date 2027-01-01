@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from research_loop.loop.grounding import (
+    filter_url_list,
+    record_dropped,
+    strip_ungrounded_urls,
+)
 from research_loop.loop.schemas import ExploreOutput, FalsifyOutput, TargetOutput
 from research_loop.state.markdown import new_entry_id
 from research_loop.state.store import StateStore
@@ -20,6 +25,7 @@ class CompressResult:
         self.belief_shift = belief_shift
         self.tension_resolved = tension_resolved
         self.dry_cycles = dry_cycles
+        self.dropped_urls: list[str] = []
 
 
 def compress_cycle(
@@ -29,41 +35,55 @@ def compress_cycle(
     explore: ExploreOutput,
     falsify: FalsifyOutput,
     dry_cycles: int,
+    allowed_urls: set[str] | None = None,
 ) -> CompressResult:
     belief_shift = False
     tension_resolved = False
+    allowed = set(allowed_urls or [])
+    dropped: list[str] = []
+    falsify = _ground_falsify_output(falsify, allowed, dropped)
+    explore = _ground_explore_output(explore, allowed, dropped)
 
     if falsify.verdict == "falsified":
-        _record_dead_end(store, target, falsify)
+        _record_dead_end(store, target, falsify, allowed, dropped)
         tension_resolved = _resolve_tension(store, target, falsify) or True
         # Falsification is a genuine resolution of the targeted claim.
         tension_resolved = True
     elif falsify.verdict == "narrowed":
-        belief_shift = _apply_narrowing(store, target, falsify)
+        belief_shift = _apply_narrowing(store, target, falsify, allowed, dropped)
         if target.tension_id:
             _update_tension_statement(store, target, falsify)
         if not belief_shift:
             belief_shift = True
     else:
-        belief_shift = _apply_survival(store, target, explore, falsify)
+        belief_shift = _apply_survival(store, target, explore, falsify, allowed, dropped)
         if target.tension_id and _should_resolve_surviving_tension(explore, falsify):
             tension_resolved = _resolve_tension(store, target, falsify)
 
-    _record_analogies(store, explore, falsify)
-    _record_prediction_errors(store, explore, target)
+    _record_analogies(store, explore, falsify, allowed, dropped)
+    _record_prediction_errors(store, explore, target, allowed, dropped)
+    record_dropped(dropped, where="compress")
 
     if belief_shift or tension_resolved:
         next_dry = 0
     else:
         next_dry = dry_cycles + 1
-    return CompressResult(
+    result = CompressResult(
         belief_shift=belief_shift,
         tension_resolved=tension_resolved,
         dry_cycles=next_dry,
     )
+    result.dropped_urls = _unique(dropped)
+    return result
 
 
-def _record_dead_end(store: StateStore, target: TargetOutput, falsify: FalsifyOutput) -> None:
+def _record_dead_end(
+    store: StateStore,
+    target: TargetOutput,
+    falsify: FalsifyOutput,
+    allowed: set[str],
+    dropped: list[str],
+) -> None:
     killed = falsify.what_killed_it or falsify.reasoning
     sources = ", ".join(falsify.sources) if falsify.sources else "no grounded URL recorded"
     content = (
@@ -72,6 +92,8 @@ def _record_dead_end(store: StateStore, target: TargetOutput, falsify: FalsifyOu
         f"Reasoning: {falsify.reasoning}\n"
         f"Sources: {sources}"
     )
+    content, drop = strip_ungrounded_urls(content, allowed)
+    dropped.extend(drop)
     store.add_entry(
         "dead_ends",
         content,
@@ -109,11 +131,19 @@ def _resolve_tension(store: StateStore, target: TargetOutput, falsify: FalsifyOu
     return False
 
 
-def _apply_narrowing(store: StateStore, target: TargetOutput, falsify: FalsifyOutput) -> bool:
+def _apply_narrowing(
+    store: StateStore,
+    target: TargetOutput,
+    falsify: FalsifyOutput,
+    allowed: set[str],
+    dropped: list[str],
+) -> bool:
     statement = falsify.narrowed_statement or target.statement
+    content, drop = strip_ungrounded_urls(f"Narrowed belief: {statement}", allowed)
+    dropped.extend(drop)
     store.add_entry(
         "beliefs",
-        f"Narrowed belief: {statement}",
+        content,
         entry_id=new_entry_id("bel"),
         metadata={
             "status": "active",
@@ -130,12 +160,16 @@ def _apply_survival(
     target: TargetOutput,
     explore: ExploreOutput,
     falsify: FalsifyOutput,
+    allowed: set[str],
+    dropped: list[str],
 ) -> bool:
     shifted = False
     for belief in explore.candidate_beliefs:
+        content, drop = strip_ungrounded_urls(belief, allowed)
+        dropped.extend(drop)
         store.add_entry(
             "beliefs",
-            belief,
+            content,
             entry_id=new_entry_id("bel"),
             metadata={
                 "status": "active",
@@ -145,9 +179,14 @@ def _apply_survival(
         )
         shifted = True
     if shifted:
+        content, drop = strip_ungrounded_urls(
+            f"Surviving hypothesis: {target.statement}\n{falsify.reasoning}",
+            allowed,
+        )
+        dropped.extend(drop)
         store.add_entry(
             "discoveries",
-            f"Surviving hypothesis: {target.statement}\n{falsify.reasoning}",
+            content,
             entry_id=new_entry_id("dis"),
             metadata={
                 "status": "active",
@@ -184,7 +223,13 @@ def _update_tension_statement(
         )
 
 
-def _record_analogies(store: StateStore, explore: ExploreOutput, falsify: FalsifyOutput) -> None:
+def _record_analogies(
+    store: StateStore,
+    explore: ExploreOutput,
+    falsify: FalsifyOutput,
+    allowed: set[str],
+    dropped: list[str],
+) -> None:
     if falsify.verdict == "falsified":
         return
     status = "active" if falsify.verdict == "survives" else "tentative"
@@ -193,6 +238,8 @@ def _record_analogies(store: StateStore, explore: ExploreOutput, falsify: Falsif
             f"{analogy.source_domain} → {analogy.target_domain}: {analogy.mapping}\n"
             f"where_it_breaks: {analogy.where_it_breaks}"
         )
+        content, drop = strip_ungrounded_urls(content, allowed)
+        dropped.extend(drop)
         store.add_entry(
             "analogies",
             content,
@@ -208,19 +255,59 @@ def _record_analogies(store: StateStore, explore: ExploreOutput, falsify: Falsif
 
 
 def _record_prediction_errors(
-    store: StateStore, explore: ExploreOutput, target: TargetOutput
+    store: StateStore,
+    explore: ExploreOutput,
+    target: TargetOutput,
+    allowed: set[str],
+    dropped: list[str],
 ) -> None:
     for error in explore.prediction_errors:
         claim = str(error.get("claim") or error.get("contradiction") or "").strip()
         if not claim:
             continue
-        sources = error.get("sources") or []
+        sources, drop_src = filter_url_list([str(item) for item in (error.get("sources") or [])], allowed)
+        dropped.extend(drop_src)
+        content, drop = strip_ungrounded_urls(f"{claim}\nTarget: {target.statement}", allowed)
+        dropped.extend(drop)
         store.add_entry(
             "tensions",
-            f"{claim}\nTarget: {target.statement}",
+            content,
             entry_id=new_entry_id("ten"),
-            metadata={"status": "open", "sources": list(sources)},
+            metadata={"status": "open", "sources": sources},
         )
+
+
+def _ground_falsify_output(
+    falsify: FalsifyOutput, allowed: set[str], dropped: list[str]
+) -> FalsifyOutput:
+    kept, drop = filter_url_list(list(falsify.sources), allowed)
+    dropped.extend(drop)
+    falsify.sources = kept
+    return falsify
+
+
+def _ground_explore_output(
+    explore: ExploreOutput, allowed: set[str], dropped: list[str]
+) -> ExploreOutput:
+    grounded_errors = []
+    for item in explore.prediction_errors:
+        sources, drop = filter_url_list([str(s) for s in (item.get("sources") or [])], allowed)
+        dropped.extend(drop)
+        row = dict(item)
+        row["sources"] = sources
+        grounded_errors.append(row)
+    explore.prediction_errors = grounded_errors
+    return explore
+
+
+def _unique(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in values:
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
 
 
 def _supersede_matching_beliefs(store: StateStore, statement: str) -> None:

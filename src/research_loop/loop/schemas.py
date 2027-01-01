@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from research_loop.loop.jsonutil import JSONParseError, require_fields
+from research_loop.loop.queries import fallback_falsification_query, fallback_search_queries
 from research_loop.search.urls import extract_http_urls, is_http_url
 
 VALID_VERDICTS = ("survives", "narrowed", "falsified")
@@ -24,6 +25,8 @@ class TargetOutput:
     tension_id: str | None = None
     is_pivot: bool = False
     pivot_reason: str | None = None
+    search_queries: list[str] = field(default_factory=list)
+    falsification_query: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -34,19 +37,37 @@ class TargetOutput:
             "tension_id": self.tension_id,
             "is_pivot": self.is_pivot,
             "pivot_reason": self.pivot_reason,
+            "search_queries": list(self.search_queries),
+            "falsification_query": self.falsification_query,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TargetOutput:
         require_fields(data, ("statement", "falsifiable_prediction"))
+        statement = str(data["statement"]).strip()
+        prediction = str(data["falsifiable_prediction"]).strip()
+        queries = [
+            str(item).strip()
+            for item in (data.get("search_queries") or [])
+            if str(item).strip()
+        ]
+        if len(queries) < 2:
+            for item in fallback_search_queries(statement, prediction):
+                if item not in queries:
+                    queries.append(item)
+        falsification = str(data.get("falsification_query") or "").strip()
+        if not falsification:
+            falsification = fallback_falsification_query(statement, prediction)
         return cls(
-            statement=str(data["statement"]).strip(),
-            falsifiable_prediction=str(data["falsifiable_prediction"]).strip(),
+            statement=statement,
+            falsifiable_prediction=prediction,
             rationale=str(data.get("rationale") or "").strip(),
             target_kind=str(data.get("target_kind") or "hypothesis"),
             tension_id=(str(data["tension_id"]) if data.get("tension_id") else None),
             is_pivot=bool(data.get("is_pivot")),
             pivot_reason=(str(data["pivot_reason"]) if data.get("pivot_reason") else None),
+            search_queries=queries[:3],
+            falsification_query=falsification,
         )
 
 

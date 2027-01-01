@@ -113,6 +113,15 @@ class SearchConfig:
         )
 
 
+DEFAULT_STAGE_TEMPERATURES = {
+    "target": 0.3,
+    "explore": 0.7,
+    "falsify": 0.1,
+    "compress": 0.2,
+    "repair": 0.0,
+}
+
+
 @dataclass
 class LoopConfig:
     dry_cycle_threshold: int = 3
@@ -121,6 +130,9 @@ class LoopConfig:
     falsify_queries: int = 1
     persist_router_state: bool = True
     daemon_idle_seconds: float = 1.0
+    temperatures: dict[str, float] = field(
+        default_factory=lambda: dict(DEFAULT_STAGE_TEMPERATURES)
+    )
 
     def __post_init__(self) -> None:
         if self.dry_cycle_threshold < 1:
@@ -131,6 +143,15 @@ class LoopConfig:
             raise ValueError("explore_queries must be >= 0")
         if self.falsify_queries < 0:
             raise ValueError("falsify_queries must be >= 0")
+        merged = dict(DEFAULT_STAGE_TEMPERATURES)
+        for key, value in (self.temperatures or {}).items():
+            merged[str(key)] = float(value)
+        self.temperatures = merged
+
+    def temperature_for(self, stage: str) -> float:
+        if stage not in self.temperatures:
+            raise ValueError(f"Unknown loop stage temperature {stage!r}")
+        return float(self.temperatures[stage])
 
 
 @dataclass

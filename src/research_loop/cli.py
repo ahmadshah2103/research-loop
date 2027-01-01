@@ -53,6 +53,12 @@ loop:
   explore_queries: 2
   falsify_queries: 1
   persist_router_state: true
+  temperatures:
+    target: 0.3
+    explore: 0.7
+    falsify: 0.1
+    compress: 0.2
+    repair: 0.0
 
 state:
   caps:

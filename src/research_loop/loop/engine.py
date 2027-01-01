@@ -16,6 +16,13 @@ from research_loop.loop.compress import (
     living_snapshot,
     open_tensions,
 )
+from research_loop.loop.grounding import (
+    allowed_urls_for_cycle,
+    filter_url_list,
+    ground_mapping_urls,
+    record_dropped,
+    strip_ungrounded_urls,
+)
 from research_loop.loop.jsonutil import JSONParseError, extract_json_object
 from research_loop.loop.prompts import (
     EXPLORE_SYSTEM,
@@ -70,6 +77,7 @@ class CognitiveLoop:
         self.stop_event = stop_event
         self.after_stage = after_stage
         self.llm_calls = 0
+        self._cycle_dropped: list[str] = []
 
     def run_cycles(self, n: int) -> list[CompressResult]:
         results: list[CompressResult] = []
@@ -93,6 +101,7 @@ class CognitiveLoop:
             self.store.save_checkpoint(checkpoint)
             scratch = {}
             self.search.begin_cycle(queries_used=0)
+            self._cycle_dropped = []
         else:
             used = int(scratch.get("queries_used") or 0)
             self.search.begin_cycle(queries_used=used)
@@ -147,7 +156,12 @@ class CognitiveLoop:
                 else "Pick ONE falsifiable hypothesis or unresolved tension."
             ),
         }
-        data = self._complete_json(TARGET_SYSTEM, user, required=("statement", "falsifiable_prediction"))
+        data = self._complete_json(
+            TARGET_SYSTEM,
+            user,
+            required=("statement", "falsifiable_prediction"),
+            stage="target",
+        )
         target = TargetOutput.from_dict(data)
         if force_pivot:
             target.is_pivot = True
@@ -166,7 +180,7 @@ class CognitiveLoop:
 
     def _stage_explore(self, target: TargetOutput) -> ExploreOutput:
         budget = min(self.loop_config.explore_queries, self.search.remaining)
-        queries = _default_queries(target, budget)
+        queries = list(target.search_queries)[:budget]
         evidence_pack = self._run_searches(queries)
         fetched = self._fetch_top(evidence_pack)
         user = {
@@ -180,17 +194,19 @@ class CognitiveLoop:
             user,
             required=(),
             analogy_required=True,
+            stage="explore",
         )
         data["search_results"] = evidence_pack
         data["fetched_pages"] = fetched
         if not data.get("queries"):
             data["queries"] = queries
-        return ExploreOutput.from_dict(data)
+        explore = ExploreOutput.from_dict(data)
+        return self._ground_explore(explore)
 
     def _stage_falsify(self, target: TargetOutput, explore: ExploreOutput) -> FalsifyOutput:
         adversarial_hits: list[dict[str, Any]] = []
         if self.search.remaining > 0 and self.loop_config.falsify_queries > 0:
-            query = f"counterexample OR replication failure OR confounder: {target.statement}"
+            query = target.falsification_query
             try:
                 hits = self.search.search(query)
                 adversarial_hits = [item.to_dict() for item in hits]
@@ -205,9 +221,11 @@ class CognitiveLoop:
             FALSIFY_SYSTEM,
             user,
             required=("verdict", "reasoning"),
+            stage="falsify",
         )
         data["search_results"] = adversarial_hits
-        return FalsifyOutput.from_dict(data)
+        falsify = FalsifyOutput.from_dict(data)
+        return self._ground_falsify(falsify, explore)
 
     def _stage_compress(
         self,
@@ -216,12 +234,14 @@ class CognitiveLoop:
         explore: ExploreOutput,
         falsify: FalsifyOutput,
     ) -> CompressResult:
+        allowed = self._allowed_urls(explore, falsify)
         result = compress_cycle(
             self.store,
             target=target,
             explore=explore,
             falsify=falsify,
             dry_cycles=checkpoint.dry_cycles,
+            allowed_urls=allowed,
         )
         checkpoint = self.store.load_checkpoint()
         checkpoint.cycle_number += 1
@@ -231,6 +251,22 @@ class CognitiveLoop:
         checkpoint.metadata["last_verdict"] = falsify.verdict
         checkpoint.metadata["last_target"] = target.statement
         checkpoint.metadata["last_pivot"] = target.is_pivot
+        prior = list(checkpoint.metadata.get("grounded_urls") or [])
+        merged = []
+        seen: set[str] = set()
+        for url in prior + sorted(allowed):
+            if url not in seen:
+                seen.add(url)
+                merged.append(url)
+        checkpoint.metadata["grounded_urls"] = merged
+        dropped = []
+        seen_drop: set[str] = set()
+        for url in list(self._cycle_dropped) + list(result.dropped_urls):
+            if url and url not in seen_drop:
+                seen_drop.add(url)
+                dropped.append(url)
+        if dropped:
+            checkpoint.metadata["dropped_urls"] = dropped
         checkpoint.bump_daily(calls=self.llm_calls, cycles=1)
         self.llm_calls = 0
         if falsify.verdict == "falsified":
@@ -249,6 +285,7 @@ class CognitiveLoop:
         *,
         required: tuple[str, ...],
         analogy_required: bool = False,
+        stage: str = "target",
     ) -> dict[str, Any]:
         prompt = json.dumps(user, ensure_ascii=False, indent=2)
         last_error: Exception | None = None
@@ -270,11 +307,16 @@ class CognitiveLoop:
                     ensure_ascii=False,
                 )
             )
+            temperature = (
+                self.loop_config.temperature_for(stage)
+                if attempt == 0
+                else self.loop_config.temperature_for("repair")
+            )
             response = self.llm.complete(
                 LLMRequest(
                     prompt=request_prompt,
                     system=request_system,
-                    temperature=0.2 if attempt == 0 else 0.0,
+                    temperature=temperature,
                     json_mode=True,
                 )
             )
@@ -340,6 +382,67 @@ class CognitiveLoop:
         if self.stop_event is not None and self.stop_event.is_set():
             raise RouterStoppedError("Cognitive loop stopped")
 
+    def _allowed_urls(self, explore: ExploreOutput, falsify: FalsifyOutput) -> set[str]:
+        checkpoint = self.store.load_checkpoint()
+        prior = list(checkpoint.metadata.get("grounded_urls") or [])
+        return allowed_urls_for_cycle(
+            self.store,
+            search_results=list(explore.search_results),
+            fetched_pages=list(explore.fetched_pages),
+            extra_results=list(falsify.search_results),
+            prior_grounded=prior,
+        )
+
+    def _ground_explore(self, explore: ExploreOutput) -> ExploreOutput:
+        allowed = allowed_urls_for_cycle(
+            self.store,
+            search_results=list(explore.search_results),
+            fetched_pages=list(explore.fetched_pages),
+        )
+        dropped: list[str] = []
+        grounded_errors = []
+        for item in explore.prediction_errors:
+            row, drop = ground_mapping_urls(item, allowed)
+            grounded_errors.append(row)
+            dropped.extend(drop)
+        grounded_evidence = []
+        for item in explore.evidence:
+            row, drop = ground_mapping_urls(item, allowed)
+            grounded_evidence.append(row)
+            dropped.extend(drop)
+        beliefs = []
+        for belief in explore.candidate_beliefs:
+            text, drop = strip_ungrounded_urls(belief, allowed)
+            beliefs.append(text)
+            dropped.extend(drop)
+        record_dropped(dropped, where="explore")
+        self._cycle_dropped.extend(dropped)
+        explore.prediction_errors = grounded_errors
+        explore.evidence = grounded_evidence
+        explore.candidate_beliefs = [item for item in beliefs if item]
+        return explore
+
+    def _ground_falsify(self, falsify: FalsifyOutput, explore: ExploreOutput) -> FalsifyOutput:
+        allowed = self._allowed_urls(explore, falsify)
+        kept, dropped = filter_url_list(list(falsify.sources), allowed)
+        reasoning, drop_reason = strip_ungrounded_urls(falsify.reasoning, allowed)
+        dropped.extend(drop_reason)
+        killed = falsify.what_killed_it
+        if killed:
+            killed, drop_killed = strip_ungrounded_urls(killed, allowed)
+            dropped.extend(drop_killed)
+        narrowed = falsify.narrowed_statement
+        if narrowed:
+            narrowed, drop_narrow = strip_ungrounded_urls(narrowed, allowed)
+            dropped.extend(drop_narrow)
+        record_dropped(dropped, where="falsify")
+        self._cycle_dropped.extend(dropped)
+        falsify.sources = kept
+        falsify.reasoning = reasoning
+        falsify.what_killed_it = killed
+        falsify.narrowed_statement = narrowed
+        return falsify
+
 
 def _read_brief(workspace: Path) -> str:
     path = workspace / "brief.md"
@@ -348,10 +451,3 @@ def _read_brief(workspace: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def _default_queries(target: TargetOutput, budget: int) -> list[str]:
-    if budget <= 0:
-        return []
-    queries = [target.statement]
-    if budget > 1 and target.falsifiable_prediction:
-        queries.append(target.falsifiable_prediction)
-    return queries[:budget]

@@ -130,7 +130,7 @@ def test_falsified_verdict_writes_what_killed_it(tmp_path: Path) -> None:
                     "reasoning": "A replication found no error increase.",
                     "counterevidence": ["Null ablation result"],
                     "confounders": ["learning rate"],
-                    "sources": ["https://example.test/null-result"],
+                    "sources": ["https://example.test/inhibition"],
                     "what_killed_it": "Independent ablation reported a null effect.",
                 }
             ]
@@ -142,7 +142,7 @@ def test_falsified_verdict_writes_what_killed_it(tmp_path: Path) -> None:
     assert dead
     assert "What killed it:" in dead[0].content
     assert "Independent ablation reported a null effect." in dead[0].content
-    assert "https://example.test/null-result" in dead[0].content
+    assert "https://example.test/inhibition" in dead[0].content
     assert dead[0].metadata["what_killed_it"] == "Independent ablation reported a null effect."
     assert result.tension_resolved is True
     assert store.load_checkpoint().dry_cycles == 0
@@ -157,7 +157,7 @@ def test_narrowed_and_survives_handling(tmp_path: Path) -> None:
                     "reasoning": "Only true for overcomplete dictionaries.",
                     "counterevidence": [],
                     "confounders": [],
-                    "sources": ["https://example.test/narrow"],
+                    "sources": ["https://example.test/inhibition"],
                     "narrowed_statement": "Inhibition is necessary only for overcomplete sparse codes.",
                     "what_killed_it": None,
                 },

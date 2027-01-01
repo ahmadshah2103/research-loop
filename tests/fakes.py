@@ -24,6 +24,11 @@ class FakeLLM:
                 "tension_id": None,
                 "is_pivot": False,
                 "pivot_reason": None,
+                "search_queries": [
+                    "sparse coding lateral inhibition",
+                    "reconstruction error inhibition ablation",
+                ],
+                "falsification_query": "inhibition ablation null reconstruction error",
             },
             "explore": {
                 "queries": ["sparse coding inhibition reconstruction error"],
@@ -67,7 +72,15 @@ class FakeLLM:
         stage = _stage_from_system(system)
         if stage == "repair":
             stage = _stage_from_repair_prompt(prompt)
-        self.calls.append({"stage": stage, "system": system, "prompt": prompt})
+        self.calls.append(
+            {
+                "stage": stage,
+                "system": system,
+                "prompt": prompt,
+                "temperature": request.temperature,
+                "repair": "repair malformed json" in system.lower(),
+            }
+        )
         queue = self.scripts.get(stage)
         if queue:
             payload = queue.pop(0)
