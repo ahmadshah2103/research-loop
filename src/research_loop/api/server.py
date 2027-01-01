@@ -22,6 +22,9 @@ from research_loop.config.keystore import public_key_status, save_provider_keys
 from research_loop.config.secrets import redact_secrets
 from research_loop.doctor import run_doctor
 from research_loop.escalations import EscalationQueue
+from research_loop.experiments.ledger import ExperimentLedger
+from research_loop.experiments.models import ExperimentSpec
+from research_loop.experiments.runner import run_experiment
 from research_loop.keys import validate_provider_keys
 from research_loop.security import SecurityError, assert_bind_host, validate_project_id
 
@@ -175,6 +178,28 @@ class ResearchLoopAPIHandler(BaseHTTPRequestHandler):
             if method == "POST" and action == "continue":
                 self._json(200, self.server.workers.continue_(project_id))
                 return
+            if method == "GET" and action == "experiments":
+                workspace = self.server.catalog.project_dir(project_id)
+                if not workspace.is_dir():
+                    raise FileNotFoundError(f"project {project_id!r} not found")
+                self._json(200, ExperimentLedger(workspace).summary())
+                return
+            if method == "POST" and action == "experiments/run":
+                workspace = self.server.catalog.project_dir(project_id)
+                if not workspace.is_dir():
+                    raise FileNotFoundError(f"project {project_id!r} not found")
+                body = self._read_json()
+                spec_payload = body.get("spec") if isinstance(body.get("spec"), dict) else body
+                spec = ExperimentSpec.from_dict(spec_payload)
+                run = run_experiment(
+                    workspace,
+                    spec,
+                    escalations=self.server.escalations,
+                    caller="api",
+                    project_id=project_id,
+                )
+                self._json(200, {"run": run.to_dict(), **ExperimentLedger(workspace).summary()})
+                return
             self._json(404, {"error": "not found"})
         except SecurityError as exc:
             self._json(400, {"error": str(exc)})
@@ -259,8 +284,12 @@ def _apply_approved_escalation(server: ResearchLoopAPIServer, record: dict[str, 
 
 
 def _parse_project_path(path: str) -> tuple[str | None, str | None]:
-    prefix = "/api/v1/projects/"
-    if not path.startswith(prefix):
+    prefix = None
+    for candidate in ("/api/v1/projects/", "/api/projects/"):
+        if path.startswith(candidate):
+            prefix = candidate
+            break
+    if prefix is None:
         return None, None
     rest = unquote(path[len(prefix) :])
     if not rest:
@@ -273,8 +302,10 @@ def _parse_project_path(path: str) -> tuple[str | None, str | None]:
     project_id = validate_project_id(parts[0])
     if len(parts) == 1:
         return project_id, None
-    if len(parts) == 2 and parts[1] in {"start", "stop", "continue"}:
+    if len(parts) == 2 and parts[1] in {"start", "stop", "continue", "experiments"}:
         return project_id, parts[1]
+    if len(parts) == 3 and parts[1] == "experiments" and parts[2] == "run":
+        return project_id, "experiments/run"
     raise SecurityError("unknown project action")
 
 

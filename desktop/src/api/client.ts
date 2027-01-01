@@ -2,6 +2,7 @@ import { previewStore } from "./preview";
 import {
   normalizeEscalation,
   normalizeEscalations,
+  normalizeExperiments,
   normalizeHealth,
   normalizeKeys,
   normalizeProjectDetail,
@@ -13,6 +14,8 @@ import type {
   DoctorReport,
   Escalation,
   EscalationDecision,
+  ExperimentSpecInput,
+  ExperimentsResponse,
   HealthResponse,
   KeyValidationResult,
   KeysResponse,
@@ -23,6 +26,7 @@ import type {
 
 export const API_BASE = "http://127.0.0.1:8765/api/v1";
 const REQUEST_TIMEOUT_MS = 8_000;
+const EXPERIMENT_TIMEOUT_MS = 300_000;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -48,6 +52,8 @@ export interface ResearchLoopApi {
   continueProject(id: string): Promise<ProjectDetail>;
   listEscalations(): Promise<Escalation[]>;
   resolveEscalation(id: string, decision: EscalationDecision): Promise<Escalation | null>;
+  listExperiments(projectId: string): Promise<ExperimentsResponse>;
+  runExperiment(projectId: string, spec: ExperimentSpecInput): Promise<ExperimentsResponse>;
 }
 
 async function parseBody(response: Response): Promise<unknown> {
@@ -78,9 +84,10 @@ export async function requestJson(
   path: string,
   init: RequestInit = {},
   fetchImpl: typeof fetch = fetch,
+  timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<unknown> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const headers = new Headers(init.headers);
     headers.set("Accept", "application/json");
@@ -239,6 +246,23 @@ export class LiveClient implements ResearchLoopApi {
     }
     return null;
   }
+
+  async listExperiments(projectId: string): Promise<ExperimentsResponse> {
+    return normalizeExperiments(
+      await requestJson(`/projects/${encodeURIComponent(projectId)}/experiments`, {}, this.fetchImpl),
+    );
+  }
+
+  async runExperiment(projectId: string, spec: ExperimentSpecInput): Promise<ExperimentsResponse> {
+    return normalizeExperiments(
+      await requestJson(
+        `/projects/${encodeURIComponent(projectId)}/experiments/run`,
+        { method: "POST", body: JSON.stringify(spec) },
+        this.fetchImpl,
+        EXPERIMENT_TIMEOUT_MS,
+      ),
+    );
+  }
 }
 
 export class PreviewClient implements ResearchLoopApi {
@@ -299,6 +323,14 @@ export class PreviewClient implements ResearchLoopApi {
 
   async resolveEscalation(id: string, decision: EscalationDecision): Promise<Escalation | null> {
     return previewStore.resolveEscalation(id, decision);
+  }
+
+  async listExperiments(projectId: string): Promise<ExperimentsResponse> {
+    return previewStore.listExperiments(projectId);
+  }
+
+  async runExperiment(projectId: string, spec: ExperimentSpecInput): Promise<ExperimentsResponse> {
+    return previewStore.runExperiment(projectId, spec);
   }
 }
 

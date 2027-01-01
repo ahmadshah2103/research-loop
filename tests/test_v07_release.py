@@ -311,7 +311,7 @@ def test_health_version_is_070(tmp_path: Path) -> None:
         response = conn.getresponse()
         payload = json.loads(response.read().decode("utf-8"))
         conn.close()
-        assert payload["version"] == "0.7.0"
+        assert payload["version"] == "0.8.0"
         assert payload["status"] == "ok"
         assert payload["python_version"]
     finally:

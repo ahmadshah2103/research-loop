@@ -6,6 +6,10 @@ import { safeHttpUrl } from "../lib/urls";
 import type {
   Escalation,
   EscalationStatus,
+  ExperimentRun,
+  ExperimentStatus,
+  ExperimentsResponse,
+  ExperimentSummaryCounts,
   HealthResponse,
   KeysResponse,
   ProjectDetail,
@@ -15,7 +19,7 @@ import type {
   ProviderKeyStatus,
   SearchHit,
 } from "./types";
-import { ESCALATION_STATUSES } from "./types";
+import { ESCALATION_STATUSES, EXPERIMENT_STATUSES } from "./types";
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -248,4 +252,78 @@ export function normalizeEscalations(value: unknown): Escalation[] {
   const record = asRecord(value);
   const raw = Array.isArray(record.escalations) ? record.escalations : Array.isArray(value) ? value : [];
   return raw.map(normalizeEscalation).filter((item): item is Escalation => item !== null);
+}
+
+function asMetricMap(value: unknown): Record<string, number> {
+  const record = asRecord(value);
+  const metrics: Record<string, number> = {};
+  for (const [key, item] of Object.entries(record)) {
+    const number = asNumber(item, Number.NaN);
+    if (Number.isFinite(number)) {
+      metrics[key] = number;
+    }
+  }
+  return metrics;
+}
+
+function asExperimentStatus(value: unknown): ExperimentStatus {
+  const raw = asString(value).toLowerCase();
+  if ((EXPERIMENT_STATUSES as readonly string[]).includes(raw)) {
+    return raw as ExperimentStatus;
+  }
+  return "error";
+}
+
+export function normalizeExperimentRun(value: unknown): ExperimentRun | null {
+  const record = asRecord(value);
+  const runId = asString(record.run_id);
+  if (!runId) {
+    return null;
+  }
+  const exitCode = record.exit_code;
+  return {
+    run_id: runId,
+    spec_id: asString(record.spec_id),
+    hypothesis: asString(record.hypothesis),
+    status: asExperimentStatus(record.status),
+    git_sha: asString(record.git_sha),
+    started_at: asString(record.started_at),
+    ended_at: asString(record.ended_at),
+    wall_sec: asNumber(record.wall_sec),
+    cpu_sec: asNumber(record.cpu_sec),
+    exit_code: exitCode == null || exitCode === "" ? null : asNumber(exitCode),
+    baseline_metrics: asMetricMap(record.baseline_metrics),
+    candidate_metrics: asMetricMap(record.candidate_metrics),
+    is_frontier: Boolean(record.is_frontier) || asExperimentStatus(record.status) === "frontier",
+    verdict_reason: asString(record.verdict_reason),
+    hardware_meta: asRecord(record.hardware_meta),
+    artifact_dir: asString(record.artifact_dir),
+  };
+}
+
+function emptyExperimentSummary(): ExperimentSummaryCounts {
+  return { total: 0, frontier: 0, passed: 0, falsified: 0, blocked: 0, error: 0, timeout: 0 };
+}
+
+export function normalizeExperiments(value: unknown): ExperimentsResponse {
+  const record = asRecord(value);
+  const runs = (Array.isArray(record.runs) ? record.runs : [])
+    .map(normalizeExperimentRun)
+    .filter((item): item is ExperimentRun => item !== null);
+  const frontier = (Array.isArray(record.frontier) ? record.frontier : runs.filter((run) => run.is_frontier))
+    .map(normalizeExperimentRun)
+    .filter((item): item is ExperimentRun => item !== null);
+  const summaryRecord = asRecord(record.summary);
+  const summary = emptyExperimentSummary();
+  summary.total = asNumber(summaryRecord.total, runs.length);
+  summary.frontier = asNumber(summaryRecord.frontier, frontier.length);
+  summary.passed = asNumber(summaryRecord.passed, runs.filter((run) => run.status === "passed").length);
+  summary.falsified = asNumber(summaryRecord.falsified, runs.filter((run) => run.status === "falsified").length);
+  summary.blocked = asNumber(
+    summaryRecord.blocked,
+    runs.filter((run) => run.status === "blocked_approval").length,
+  );
+  summary.error = asNumber(summaryRecord.error, runs.filter((run) => run.status === "error").length);
+  summary.timeout = asNumber(summaryRecord.timeout, runs.filter((run) => run.status === "timeout").length);
+  return { runs, frontier, summary };
 }

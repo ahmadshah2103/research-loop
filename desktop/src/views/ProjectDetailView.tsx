@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { KnowledgeEntry, ProjectDetail, SearchHit } from "../api/types";
+import { ExperimentsPanel } from "../components/ExperimentsPanel";
 import { StatusDot } from "../components/StatusDot";
 import { Button } from "../components/spectrum/Button";
 import { InlineAlert } from "../components/spectrum/InlineAlert";
@@ -24,6 +25,7 @@ const TABS = [
   { id: "analogies", label: "Analogies" },
   { id: "dead_ends", label: "Dead Ends" },
   { id: "discoveries", label: "Discoveries" },
+  { id: "experiments", label: "Experiments" },
   { id: "blockers", label: "Blockers" },
 ] as const;
 
@@ -123,6 +125,7 @@ export function ProjectDetailView({
         {tab === "discoveries" ? (
           <KnowledgePanel entries={project.discoveries} empty="No discoveries recorded yet." />
         ) : null}
+        {tab === "experiments" ? <ExperimentsPanel projectId={project.id} preview={preview} /> : null}
         {tab === "blockers" ? <BlockersPanel problems={problems} /> : null}
       </div>
     </section>

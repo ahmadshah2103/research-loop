@@ -56,7 +56,7 @@ def test_health_alias_validate_and_doctor_endpoints(tmp_path, monkeypatch) -> No
         status, payload, _ = harness.request("GET", "/health")
         assert status == 200
         assert payload["status"] == "ok"
-        assert payload["version"] == "0.7.0"
+        assert payload["version"] == "0.8.0"
 
         secret = "gemini-secret-key-api-validate"
         status, payload, _ = harness.request(
