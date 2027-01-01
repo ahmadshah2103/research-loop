@@ -269,6 +269,21 @@ pytest
 
 Python 3.11+ is required. Runtime dependencies are `httpx` and `pyyaml`. Default tests mock LLM and HTTP.
 
+## Releasing
+
+Push a version tag to build the desktop installers and Python package, then publish a GitHub Release after every job succeeds:
+
+```bash
+git tag v0.7.0
+git push origin v0.7.0
+```
+
+The workflow reads the matching `CHANGELOG.md` section for that version. If the section is missing, GitHub generates the notes.
+
+To build artifacts without publishing, open **Actions → Release → Run workflow**. Leave **few** off to build Linux, Windows, Apple Silicon Mac, and Intel Mac. Turn **few** on for Linux and Apple Silicon Mac only. Download the files from the workflow run page.
+
+Updater signatures are optional. Until the `UPDATE_KEY` secret and `plugins.updater.pubkey` in `desktop/src-tauri/tauri.conf.json` are both set, the release still publishes unsigned installers.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

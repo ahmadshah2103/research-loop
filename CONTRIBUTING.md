@@ -34,3 +34,27 @@ Python 3.11+ is required. Default tests are offline and mock LLM/search traffic.
 ## Desktop app
 
 The Tauri desktop shell lives in a separate change set and talks to `research-loop serve`. Do not add a `desktop/` tree in engine PRs unless that work is explicitly in scope.
+
+## Releasing
+
+Maintainers publish a GitHub Release by tagging the commit on `main`:
+
+```bash
+git tag v0.7.0
+git push origin v0.7.0
+```
+
+That starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It builds:
+
+- Linux: `.deb`, `.rpm`, `.AppImage`
+- Windows: NSIS `-setup.exe`
+- macOS Apple Silicon and Intel: `.app`, `.dmg`, and `.app.tar.gz`
+- Python: wheel and sdist
+
+When every build succeeds, the workflow writes `SHA256SUMS.txt` and creates the release `Research Loop <version>`. Notes come from the matching `CHANGELOG.md` heading, or from `--generate-notes` when that heading is absent.
+
+To try the matrix without publishing, use **Actions → Release → Run workflow**. The boolean input **few** (`Only Linux and Apple Silicon Mac, faster/cheaper`) defaults to `false`. Manual runs upload artifacts on the workflow page and skip `gh release create`.
+
+Keep `pyproject.toml`, `src/research_loop/__init__.py`, `desktop/package.json`, `desktop/src-tauri/Cargo.toml`, and `desktop/src-tauri/tauri.conf.json` on the same version as the tag.
+
+Optional Tauri updater signing uses the `UPDATE_KEY` and `UPDATE_KEY_PASSWORD` repository secrets plus `plugins.updater.pubkey` in `tauri.conf.json`. If neither half is set, signing is skipped and the unsigned installers still ship.

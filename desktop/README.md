@@ -54,7 +54,7 @@ npm ci
 npm run tauri build
 ```
 
-Bundles land in `desktop/src-tauri/target/release/bundle/`.
+Bundles land in `desktop/src-tauri/target/release/bundle/`. GitHub can build the same packages for Linux, Windows, and macOS: see [Releasing](../CONTRIBUTING.md#releasing).
 
 ## Checks
 

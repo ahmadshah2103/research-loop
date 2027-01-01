@@ -1,0 +1,269 @@
+# Builds desktop installers and the Python package.
+# Push a tag such as v0.7.0 to publish a GitHub Release after every build succeeds.
+# Run by hand (Actions → Release → Run workflow) to upload artifacts without publishing.
+# `few` builds only Linux and Apple Silicon Mac, which is faster and cheaper.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      few:
+        description: Only Linux and Apple Silicon Mac, faster/cheaper
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # Tag builds become a release, so keep those artifacts only long enough to publish.
+  DAYS: ${{ github.event_name == 'push' && 1 || 7 }}
+
+jobs:
+  systems:
+    name: Which systems
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - id: list
+        env:
+          FEW: ${{ (github.event_name == 'workflow_dispatch' && inputs.few) || (github.event.repository.private && github.event_name == 'push') }}
+        run: |
+          few=false
+          if [ "$FEW" = true ]; then few=true; fi
+          jq -c --argjson few "$few" 'map(select(.always or ($few | not)))' <<'END' | sed 's/^/list=/' >> "$GITHUB_OUTPUT"
+          [
+            { "name": "Linux", "on": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu", "bundles": "deb,rpm,appimage", "always": true },
+            { "name": "Windows", "on": "windows-latest", "target": "x86_64-pc-windows-msvc", "bundles": "nsis" },
+            { "name": "Mac with an Apple chip", "on": "macos-latest", "target": "aarch64-apple-darwin", "bundles": "app,dmg", "chip": "aarch64", "always": true },
+            { "name": "Mac with an Intel chip", "on": "macos-latest", "target": "x86_64-apple-darwin", "bundles": "app,dmg", "chip": "x64" }
+          ]
+          END
+
+  desktop:
+    name: ${{ matrix.name }}
+    needs: systems
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.systems.outputs.list) }}
+    runs-on: ${{ matrix.on }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install Rust target
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - name: Install Tauri Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          fuse_pkg=libfuse2
+          if ! apt-cache show libfuse2 >/dev/null 2>&1; then
+            fuse_pkg=libfuse2t64
+          fi
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            librsvg2-dev \
+            patchelf \
+            file \
+            rpm \
+            xdg-utils \
+            build-essential \
+            curl \
+            wget \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            "$fuse_pkg"
+      - name: Install frontend
+        run: npm ci
+      - name: Build desktop bundles
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Pack macOS app for updates
+        if: runner.os == 'macOS'
+        run: |
+          cd "src-tauri/target/${{ matrix.target }}/release/bundle/macos"
+          app=$(find . -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$app"
+          version=$(node -p "require('$GITHUB_WORKSPACE/desktop/package.json').version")
+          COPYFILE_DISABLE=1 tar czf "Research Loop_${version}_${{ matrix.chip }}.app.tar.gz" "$app"
+      - name: Collect bundle files
+        run: |
+          mkdir -p out
+          find "src-tauri/target/${{ matrix.target }}/release/bundle" -type f \( \
+            -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o \
+            -name '*-setup.exe' -o -name '*.dmg' -o -name '*.app.tar.gz' \
+          \) -exec mv {} out/ \;
+          ls -l out
+          test -n "$(ls -A out)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: desktop/out/*
+          if-no-files-found: error
+          retention-days: ${{ env.DAYS }}
+
+  python:
+    name: Python package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+          mkdir -p out
+          mv dist/*.whl dist/*.tar.gz out/
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Python
+          path: out/*
+          if-no-files-found: error
+          retention-days: ${{ env.DAYS }}
+
+  # Updater signatures need both halves of the key. Skip cleanly until they exist.
+  key:
+    name: Which keys there are
+    runs-on: ubuntu-latest
+    outputs:
+      update: ${{ steps.update.outputs.there }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: update
+        env:
+          THERE: ${{ secrets.UPDATE_KEY != '' }}
+        run: |
+          half=$(python3 - <<'PY'
+          import json
+          from pathlib import Path
+          cfg = json.loads(Path("desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+          print(((cfg.get("plugins") or {}).get("updater") or {}).get("pubkey") or "")
+          PY
+          )
+          if [ "$THERE" = true ] && [ -n "$half" ]; then
+            echo "there=yes" >> "$GITHUB_OUTPUT"
+          elif [ "$THERE" = true ] || [ -n "$half" ]; then
+            echo "::error::Only one half of the key for updates is there: the secret UPDATE_KEY, or plugins.updater.pubkey in desktop/src-tauri/tauri.conf.json."
+            exit 1
+          else
+            echo "::notice::The apps will not update themselves: there is no key for it yet."
+            echo "there=no" >> "$GITHUB_OUTPUT"
+          fi
+
+  update:
+    name: Signatures for updates
+    needs: [desktop, key]
+    if: needs.key.outputs.update == 'yes'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Install Tauri CLI
+        working-directory: desktop
+        run: npm ci --ignore-scripts
+      - name: Sign desktop artifacts
+        working-directory: desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_KEY_PASSWORD }}
+        run: |
+          rm -f ../files/*.whl ../files/*.tar.gz ../files/*.dmg
+          shopt -s nullglob
+          for f in ../files/*; do
+            case "$f" in
+              *.sig|*.txt) continue ;;
+            esac
+            npx tauri signer sign "$f" > /dev/null
+          done
+          ls -l ../files/*.sig
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Signatures
+          path: files/*.sig
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Release
+    needs: [desktop, python, key, update]
+    if: startsWith(github.ref, 'refs/tags/v') && !failure() && !cancelled()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        run: |
+          cd files
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%P\n' | sort | xargs -d '\n' sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Extract release notes
+        id: notes
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          version = tag[1:] if tag.startswith("v") else tag
+          changelog = Path("CHANGELOG.md")
+          notes = ""
+          if changelog.is_file():
+              text = changelog.read_text(encoding="utf-8")
+              pattern = rf"^## \[?v?{re.escape(version)}\]?[^\n]*\n(.*?)(?=^## |\Z)"
+              match = re.search(pattern, text, re.M | re.S)
+              if match:
+                  notes = match.group(1).strip()
+          Path("notes.md").write_text((notes + "\n") if notes else "", encoding="utf-8")
+          print("changelog" if notes else "generate")
+          PY
+          if [ -s notes.md ]; then
+            echo "source=changelog" >> "$GITHUB_OUTPUT"
+          else
+            echo "source=generate" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Research Loop ${GITHUB_REF_NAME#v}"
+          if [ "${{ steps.notes.outputs.source }}" = changelog ]; then
+            gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$title" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$title" --generate-notes
+          fi

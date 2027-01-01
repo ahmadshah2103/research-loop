@@ -30,11 +30,27 @@
     "targets": "all",
     "icon": [
       "icons/32x32.png",
+      "icons/64x64.png",
       "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
       "icons/icon.png"
     ],
     "category": "DeveloperTool",
+    "publisher": "Ahmad Shah Khattak",
+    "homepage": "https://github.com/ahmadshah2103/research-loop",
     "shortDescription": "Control surface for 24/7 research-loop projects",
-    "longDescription": "Run, monitor, and control multiple research-loop projects from a native desktop app."
+    "longDescription": "Run, monitor, and control multiple research-loop projects from a native desktop app.",
+    "copyright": "Copyright © 2026 Ahmad Shah Khattak. MIT",
+    "licenseFile": "../../LICENSE",
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }
