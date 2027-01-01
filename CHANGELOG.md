@@ -10,6 +10,20 @@ All notable changes to `research-loop` are documented here.
 - Expose `GET /health`, `POST /api/v1/keys/validate`, and `GET /api/v1/doctor` on the localhost API.
 - Add a GitHub Releases workflow that builds Linux, Windows, and macOS desktop installers plus the Python wheel and sdist when a `v*` tag is pushed.
 
+## 0.8.0 — 2027-01-01
+
+24/7 Experimenter Half, closed-loop with the existing research cycle.
+
+- Add `ExperimentSpec`, `MetricSpec`, and immutable `ExperimentRun` records with statuses `frontier`, `passed`, `falsified`, `error`, `timeout`, and `blocked_approval`.
+- Run baseline and candidate commands in a detached git worktree or copied sandbox, never mutating the user's working tree.
+- Strip host secrets from the experiment environment, enforce wall-clock timeout plus POSIX CPU/memory caps, and read metrics only from `RESEARCH_LOOP_RESULTS_PATH`.
+- Block package installs, network fetches, and destructive shell patterns, queueing a pending `escalations.json` approval instead of executing.
+- Persist an atomic `experiments/ledger.json` + `ledger.csv`, compute the Pareto frontier, and append falsified runs to `dead_ends.md`.
+- Inject a compact frontier + last-five-falsified summary into Stage 1 (`explore`) context when a ledger exists.
+- Add `research-loop experiment run|list|frontier`, localhost `GET/POST` experiment endpoints, and read-only MCP tools `list_experiments` and `get_experiment_frontier`.
+- Add a calm monochrome Experiments tab to the desktop project view.
+- Bump package, health, and desktop versions to `0.8.0`.
+
 ## 0.7.0 — 2027-01-01
 
 Release-hardening for open-source launch.

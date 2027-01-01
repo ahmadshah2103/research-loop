@@ -2,7 +2,7 @@
 
 24/7 autonomous research engine for people without large local GPUs. It rotates Gemini API keys first, falls back across OpenAI-compatible providers, and sleeps cleanly until quota refill instead of crashing or busy-looping. The engine *discovers* — following surprise and prediction error — rather than turning into an infinite scraper.
 
-v0.7 is the open-source launch cut: singular API-key fallbacks, `research-loop doctor`, compact Stage 4 compression, paper-ready export, and a localhost API that matches the desktop TypeScript contract. History from v0.1 through v0.7 is in [`CHANGELOG.md`](CHANGELOG.md).
+v0.8 adds the 24/7 Experimenter Half: sandboxed baseline/candidate runs, an immutable ledger, Pareto frontier, auto-falsifier writeback to `dead_ends.md`, and Stage 1 injection of measured results. History from v0.1 through v0.8 is in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## 60-second quickstart
 
@@ -16,6 +16,7 @@ research-loop doctor                    # masked keys, search, secrets perms, po
 research-loop init ./workspace --topic "Filtered ANN Search" --brief examples/filtered-ann/brief.md
 research-loop run ./workspace --cycles 3
 research-loop export ./workspace --format paper --output ./paper
+research-loop experiment run ./workspace --spec ./experiment.json
 ```
 
 `research-loop doctor` never prints raw secrets. Search still works with zero search keys via arXiv, OpenAlex, and DuckDuckGo.
@@ -109,7 +110,7 @@ command = "research-loop"
 args = ["mcp"]
 ```
 
-Safe tools: `list_projects`, `get_project_status`, `get_project_results`, `create_project`, `start_project`, `stop_project`, `continue_project`, `request_escalation`. MCP never exposes delete, wipe, shell, file overwrite, or API-key read/write. Sensitive requests are refused, written to `escalations.json` as `pending`, and must be approved by a human:
+Safe tools: `list_projects`, `get_project_status`, `get_project_results`, `create_project`, `start_project`, `stop_project`, `continue_project`, `request_escalation`, `list_experiments`, `get_experiment_frontier`. MCP never exposes delete, wipe, shell, file overwrite, experiment execution, or API-key read/write. Sensitive requests are refused, written to `escalations.json` as `pending`, and must be approved by a human:
 
 ```bash
 research-loop escalations
@@ -239,6 +240,10 @@ Context.dev (optional), arXiv Atom API with AND-token queries, DuckDuckGo / Open
 
 Target → Explore → Falsify → Prior-Art → Compress, with per-stage temperatures, keyword `search_queries`, mandatory `where_it_breaks`, quantitative Stage 3 falsification plus `repaired_mechanism`, a mandatory prior-art gate (`prior_art_enabled`, default on) with a dedicated literature-search budget plus same-cycle evidence, frontier rotation (`max_consecutive_same_frontier`, default 2), an LLM compressor, a hard citation gate, verbatim-quote checks for numeric claims, and a code-level URL grounding filter. Mid-cycle crashes resume at `prior_art` or `compress` from `state.json`. Per-project telemetry is persisted atomically in `telemetry.json`.
 
+### Experimenter (`research_loop.experiments`)
+
+Sandboxed baseline/candidate runs, secret-stripped environments, timeout and memory caps, an immutable ledger, Pareto frontier, and automatic `dead_ends.md` writeback when a measured hypothesis is falsified. Stage 1 reads a compact ledger summary so later cycles do not revive disproven ideas.
+
 ### CLI
 
 ```bash
@@ -252,9 +257,12 @@ research-loop serve --host 127.0.0.1 --port 8765
 research-loop mcp
 research-loop escalations
 research-loop export ./workspace --format paper --output ./paper
+research-loop experiment run ./workspace --spec ./experiment.json
+research-loop experiment list ./workspace
+research-loop experiment frontier ./workspace
 ```
 
-See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+Experiment specs name a local `target_dir`, `baseline_cmd`, `candidate_cmd`, and metric directions. Commands that install packages, fetch the network, or match destructive shell patterns are queued for human approval instead of running. Measured numbers come only from `results.json`. See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Development
 
@@ -273,8 +281,8 @@ Python 3.11+ is required. Runtime dependencies are `httpx` and `pyyaml`. Default
 Push a version tag to build the desktop installers and Python package, then publish a GitHub Release after every job succeeds:
 
 ```bash
-git tag v0.7.0
-git push origin v0.7.0
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
 The workflow reads the matching `CHANGELOG.md` section for that version. If the section is missing, GitHub generates the notes.

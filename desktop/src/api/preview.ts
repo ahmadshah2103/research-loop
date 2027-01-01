@@ -2,6 +2,9 @@ import type {
   CreateProjectRequest,
   Escalation,
   EscalationDecision,
+  ExperimentRun,
+  ExperimentSpecInput,
+  ExperimentsResponse,
   KeysResponse,
   ProjectDetail,
   ProjectSummary,
@@ -356,8 +359,67 @@ function maskPreview(keys: string[]): string | null {
   return `${first.slice(0, 3)}${"•".repeat(8)}${first.slice(-4)}`;
 }
 
+const PREVIEW_EXPERIMENTS: Record<string, ExperimentRun[]> = {
+  "filtered-ann": [
+    {
+      run_id: "run_preview_win",
+      spec_id: "hnsw-filter",
+      hypothesis: "Predicate-aware HNSW keeps recall above 0.90 at 1% selectivity.",
+      status: "frontier",
+      git_sha: "a1b2c3d4e5f6",
+      started_at: isoMinutesAgo(40),
+      ended_at: isoMinutesAgo(39),
+      wall_sec: 12.4,
+      cpu_sec: 11.1,
+      exit_code: 0,
+      baseline_metrics: { recall: 0.81, latency_ms: 18 },
+      candidate_metrics: { recall: 0.93, latency_ms: 16 },
+      is_frontier: true,
+      verdict_reason: "candidate passed thresholds and is not dominated",
+      hardware_meta: { cpu_count: 8 },
+      artifact_dir: "experiments/runs/run_preview_win",
+    },
+    {
+      run_id: "run_preview_dead",
+      spec_id: "post-filter",
+      hypothesis: "Post-filtering after an unfiltered HNSW walk is enough at 1% selectivity.",
+      status: "falsified",
+      git_sha: "a1b2c3d4e5f6",
+      started_at: isoMinutesAgo(28),
+      ended_at: isoMinutesAgo(27),
+      wall_sec: 9.8,
+      cpu_sec: 8.4,
+      exit_code: 0,
+      baseline_metrics: { recall: 0.81, latency_ms: 18 },
+      candidate_metrics: { recall: 0.62, latency_ms: 14 },
+      is_frontier: false,
+      verdict_reason: "candidate failed metric threshold: recall=0.62 below threshold 0.9 (higher is better)",
+      hardware_meta: { cpu_count: 8 },
+      artifact_dir: "experiments/runs/run_preview_dead",
+    },
+  ],
+};
+
+function summarizeExperiments(runs: ExperimentRun[]): ExperimentsResponse {
+  const frontier = runs.filter((run) => run.is_frontier || run.status === "frontier");
+  return {
+    runs: structuredClone(runs),
+    frontier: structuredClone(frontier),
+    summary: {
+      total: runs.length,
+      frontier: frontier.length,
+      passed: runs.filter((run) => run.status === "passed").length,
+      falsified: runs.filter((run) => run.status === "falsified").length,
+      blocked: runs.filter((run) => run.status === "blocked_approval").length,
+      error: runs.filter((run) => run.status === "error").length,
+      timeout: runs.filter((run) => run.status === "timeout").length,
+    },
+  };
+}
+
 export class PreviewStore {
   private projects = cloneProjects(SEED);
+  private experiments: Record<string, ExperimentRun[]> = structuredClone(PREVIEW_EXPERIMENTS);
   private escalations: Escalation[] = [
     {
       id: "esc-delete-caps",
@@ -466,6 +528,37 @@ export class PreviewStore {
 
   listEscalations(): Escalation[] {
     return structuredClone(this.escalations);
+  }
+
+  listExperiments(projectId: string): ExperimentsResponse {
+    return summarizeExperiments(this.experiments[projectId] ?? []);
+  }
+
+  runExperiment(projectId: string, spec: ExperimentSpecInput): ExperimentsResponse {
+    const project = this.projects.find((item) => item.id === projectId);
+    if (!project) {
+      throw new Error(`Unknown project ${projectId}`);
+    }
+    const run: ExperimentRun = {
+      run_id: `run_preview_${Date.now().toString(36)}`,
+      spec_id: spec.id,
+      hypothesis: spec.hypothesis,
+      status: "frontier",
+      git_sha: "preview",
+      started_at: new Date().toISOString(),
+      ended_at: new Date().toISOString(),
+      wall_sec: 0.4,
+      cpu_sec: 0.3,
+      exit_code: 0,
+      baseline_metrics: { score: 0.5 },
+      candidate_metrics: { score: 0.8 },
+      is_frontier: true,
+      verdict_reason: "Preview mode records a synthetic frontier win.",
+      hardware_meta: { preview: true },
+      artifact_dir: "",
+    };
+    this.experiments[projectId] = [...(this.experiments[projectId] ?? []), run];
+    return this.listExperiments(projectId);
   }
 
   resolveEscalation(id: string, decision: EscalationDecision): Escalation {

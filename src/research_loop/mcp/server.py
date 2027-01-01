@@ -17,6 +17,7 @@ from research_loop.escalations import (
     EscalationQueue,
     is_sensitive_action,
 )
+from research_loop.experiments.ledger import ExperimentLedger
 from research_loop.security import SecurityError, validate_project_id
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -105,6 +106,24 @@ SAFE_TOOLS: list[dict[str, Any]] = [
                 "project_id": {"type": "string"},
             },
             "required": ["action", "reason"],
+        },
+    },
+    {
+        "name": "list_experiments",
+        "description": "Read-only list of experiment runs, summary counts, and the current Pareto frontier.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"project_id": {"type": "string"}},
+            "required": ["project_id"],
+        },
+    },
+    {
+        "name": "get_experiment_frontier",
+        "description": "Read-only Pareto frontier of measured experiment runs for one project.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"project_id": {"type": "string"}},
+            "required": ["project_id"],
         },
     },
 ]
@@ -234,6 +253,23 @@ class McpServer:
 
     def _tool_continue_project(self, arguments: dict[str, Any]) -> dict[str, Any]:
         return self._project_action(arguments, "continue")
+
+    def _tool_list_experiments(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        project_id = validate_project_id(str(arguments.get("project_id") or ""))
+        remote = self._daemon("GET", f"/api/v1/projects/{project_id}/experiments")
+        if remote is not None:
+            return remote
+        workspace = self.catalog.project_dir(project_id)
+        if not workspace.is_dir():
+            raise FileNotFoundError(f"project {project_id!r} not found")
+        return ExperimentLedger(workspace).summary()
+
+    def _tool_get_experiment_frontier(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        payload = self._tool_list_experiments(arguments)
+        return {
+            "frontier": payload.get("frontier") or [],
+            "summary": payload.get("summary") or {},
+        }
 
     def _tool_request_escalation(self, arguments: dict[str, Any]) -> dict[str, Any]:
         action = str(arguments.get("action") or "")

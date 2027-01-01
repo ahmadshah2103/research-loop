@@ -11,6 +11,7 @@ from typing import Any, Protocol
 
 from research_loop.config.models import LoopConfig
 from research_loop.dossier import generate_dossier
+from research_loop.experiments.ledger import compact_ledger_summary
 from research_loop.loop.budget import TokenBudgetExceeded, check_token_budget, estimate_tokens
 from research_loop.loop.compress import (
     COMPRESS_EVIDENCE_CHARS,
@@ -322,6 +323,9 @@ class CognitiveLoop:
                 "narrow, or apply prior-art skepticism in this stage."
             ),
         }
+        experiment_summary = compact_ledger_summary(self.store.workspace)
+        if experiment_summary is not None:
+            user["experiment_ledger"] = experiment_summary
         data = self._complete_json(
             EXPLORE_SYSTEM,
             user,

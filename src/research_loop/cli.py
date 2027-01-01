@@ -19,6 +19,9 @@ from research_loop.config.secrets import redact_secrets
 from research_loop.doctor import format_report, run_doctor
 from research_loop.dossier import generate_dossier
 from research_loop.escalations import EscalationQueue
+from research_loop.experiments.ledger import ExperimentLedger
+from research_loop.experiments.models import load_spec_file
+from research_loop.experiments.runner import run_experiment
 from research_loop.export import export_paper_bundle, resolve_workspace
 from research_loop.loop.engine import CognitiveLoop
 from research_loop.mcp.server import serve_mcp
@@ -118,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_doctor(args)
         if args.command == "export":
             return cmd_export(args)
+        if args.command == "experiment":
+            return cmd_experiment(args)
         parser.print_help()
         return 2
     except (ConfigError, FileNotFoundError, ValueError, SecurityError) as exc:
@@ -339,6 +344,24 @@ def cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_experiment(args: argparse.Namespace) -> int:
+    workspace = resolve_workspace(args.project)
+    if args.experiment_command == "run":
+        spec = load_spec_file(args.spec)
+        run = run_experiment(workspace, spec, caller="cli")
+        print(json_dumps(run.to_dict()))
+        return 0 if run.status not in {"error", "timeout"} else 1
+    ledger = ExperimentLedger(workspace)
+    payload = ledger.summary()
+    if args.experiment_command == "list":
+        print(json_dumps({"runs": payload["runs"], "summary": payload["summary"]}))
+        return 0
+    if args.experiment_command == "frontier":
+        print(json_dumps({"frontier": payload["frontier"], "summary": payload["summary"]}))
+        return 0
+    raise ValueError("unknown experiment command")
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     stop_event = threading.Event()
     _install_signal_handlers(stop_event)
@@ -439,6 +462,16 @@ def _build_parser() -> argparse.ArgumentParser:
     export.add_argument("project", help="Workspace path or project id")
     export.add_argument("--format", default="paper", choices=("paper",))
     export.add_argument("--output", default=None)
+
+    experiment = sub.add_parser("experiment", help="Run or inspect sandboxed experiments")
+    experiment_sub = experiment.add_subparsers(dest="experiment_command", required=True)
+    experiment_run = experiment_sub.add_parser("run", help="Run one experiment spec")
+    experiment_run.add_argument("project", help="Workspace path or project id")
+    experiment_run.add_argument("--spec", required=True, help="Path to spec.json or spec.yaml")
+    experiment_list = experiment_sub.add_parser("list", help="List recorded experiment runs")
+    experiment_list.add_argument("project", help="Workspace path or project id")
+    experiment_frontier = experiment_sub.add_parser("frontier", help="Show the Pareto frontier")
+    experiment_frontier.add_argument("project", help="Workspace path or project id")
     return parser
 
 

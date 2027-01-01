@@ -40,8 +40,8 @@ The Tauri desktop shell lives in a separate change set and talks to `research-lo
 Maintainers publish a GitHub Release by tagging the commit on `main`:
 
 ```bash
-git tag v0.7.0
-git push origin v0.7.0
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
 That starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It builds:
