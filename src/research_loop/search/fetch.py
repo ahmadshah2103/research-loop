@@ -39,7 +39,7 @@ class UrlFetcher:
         *,
         timeout_seconds: float = 20.0,
         max_bytes: int = 500_000,
-        user_agent: str = "research-loop/0.2",
+        user_agent: str = "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)",
         client: httpx.Client | None = None,
     ) -> None:
         self.timeout_seconds = timeout_seconds

@@ -5,12 +5,13 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from research_loop.search.arxiv import ArxivAdapter, parse_arxiv_atom
+from research_loop.search.arxiv import ArxivAdapter, build_arxiv_search_query, parse_arxiv_atom
 from research_loop.search.context_dev import ContextDevAdapter
 from research_loop.search.errors import InvalidSearchURL, QueryBudgetExceeded, SearchRateLimitError
 from research_loop.search.fetch import UrlFetcher, html_to_text
 from research_loop.search.open_web import (
     OpenWebAdapter,
+    is_ddg_challenge,
     parse_ddg_html,
     parse_openalex,
     parse_wikipedia,
@@ -94,6 +95,174 @@ def test_arxiv_adapter_paces_and_parses(clock: FakeClock) -> None:
     assert second[0].source == "arxiv"
     assert calls["n"] == 2
     assert clock.sleeps == [3.0]
+
+
+EMPTY_ARXIV_FEED = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"></feed>
+"""
+
+DDG_CHALLENGE_HTML = """
+<html><body>
+  <div class="anomaly-modal__title">Unfortunately, bots use DuckDuckGo too.</div>
+  <form id="challenge-form" action="//duckduckgo.com/anomaly.js"></form>
+</body></html>
+"""
+
+OPENALEX_FILTERED_ANN = {
+    "results": [
+        {
+            "id": "https://openalex.org/W440123",
+            "display_name": "ACORN: Performant and Predicate-Agnostic Search",
+            "doi": "https://doi.org/10.48550/arXiv.2403.04871",
+            "publication_date": "2024-03-07",
+            "abstract_inverted_index": {"Predicate": [0], "agnostic": [1], "search": [2]},
+        }
+    ]
+}
+
+
+def test_arxiv_multiword_query_uses_and_not_or() -> None:
+    query = build_arxiv_search_query("filtered ANN HNSW selectivity cliff")
+    assert query == "all:filtered AND all:ANN AND all:HNSW AND all:selectivity"
+    assert " OR " not in query
+
+
+def test_arxiv_adapter_ands_tokens_and_relaxes_empty_feeds(clock: FakeClock) -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        search_query = request.url.params.get("search_query") or ""
+        seen.append(search_query)
+        if search_query.count(" AND ") >= 2:
+            return httpx.Response(200, text=EMPTY_ARXIV_FEED)
+        return httpx.Response(200, text=ARXIV_ATOM, headers={"content-type": "application/atom+xml"})
+
+    adapter = ArxivAdapter(
+        client=mock_client(handler),
+        min_interval_seconds=3.0,
+        clock_fn=clock.time,
+        sleep_fn=clock.sleep,
+    )
+    results = adapter.search("filtered ANN HNSW selectivity cliff", limit=3)
+    assert results[0].url.startswith("https://arxiv.org/abs/")
+    assert seen[0] == "all:filtered AND all:ANN AND all:HNSW AND all:selectivity"
+    assert seen[1] == "all:filtered AND all:ANN"
+    assert clock.sleeps == [3.0]
+
+
+def test_ddg_202_challenge_falls_through_to_openalex() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "duckduckgo.com" in url:
+            return httpx.Response(202, text=DDG_CHALLENGE_HTML, headers={"content-type": "text/html"})
+        if "api.openalex.org" in url:
+            return httpx.Response(200, json=OPENALEX_FILTERED_ANN)
+        return httpx.Response(503, text="nope")
+
+    adapter = OpenWebAdapter(client=mock_client(handler), mailto="")
+    results = adapter.search("ACORN filtered vector search", limit=3)
+    assert results
+    assert results[0].source == "openalex"
+    assert "ACORN" in results[0].title
+    assert is_ddg_challenge(DDG_CHALLENGE_HTML, 202)
+    assert parse_ddg_html(DDG_CHALLENGE_HTML) == []
+
+
+def test_ddg_403_falls_through_to_openalex() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "duckduckgo.com" in url:
+            return httpx.Response(403, text="forbidden")
+        if "api.openalex.org" in url:
+            return httpx.Response(200, json=OPENALEX_FILTERED_ANN)
+        return httpx.Response(503, text="nope")
+
+    adapter = OpenWebAdapter(client=mock_client(handler), mailto="")
+    results = adapter.search("Filtered-DiskANN predicate search", limit=3)
+    assert results[0].source == "openalex"
+
+
+def test_openalex_retries_short_429(clock: FakeClock) -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "duckduckgo.com" in url:
+            return httpx.Response(202, text=DDG_CHALLENGE_HTML)
+        if "api.openalex.org" not in url:
+            return httpx.Response(503, text="skip")
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(429, json={"error": "slow"}, headers={"Retry-After": "2"})
+        return httpx.Response(200, json=OPENALEX_FILTERED_ANN)
+
+    adapter = OpenWebAdapter(
+        client=mock_client(handler),
+        mailto="",
+        clock_fn=clock.time,
+        sleep_fn=clock.sleep,
+        max_retry_wait_seconds=5.0,
+    )
+    results = adapter.search("filtered ANN HNSW selectivity cliff", limit=3)
+    assert results[0].source == "openalex"
+    assert clock.sleeps == [2.0]
+    assert calls["n"] == 2
+
+
+def test_openalex_retries_429_without_retry_after(clock: FakeClock) -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "duckduckgo.com" in url:
+            return httpx.Response(202, text=DDG_CHALLENGE_HTML)
+        if "api.openalex.org" not in url:
+            return httpx.Response(503, text="skip")
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(429, json={"error": "budget"})
+        return httpx.Response(200, json=OPENALEX_FILTERED_ANN)
+
+    adapter = OpenWebAdapter(
+        client=mock_client(handler),
+        mailto="",
+        clock_fn=clock.time,
+        sleep_fn=clock.sleep,
+        max_retry_wait_seconds=5.0,
+    )
+    results = adapter.search("filtered ANN", limit=3)
+    assert results[0].source == "openalex"
+    assert clock.sleeps == [2.0]
+    assert calls["n"] == 2
+
+
+def test_search_router_survives_arxiv_failure_and_ddg_block() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "export.arxiv.org" in url:
+            return httpx.Response(503, text="unavailable")
+        if "duckduckgo.com" in url:
+            return httpx.Response(202, text=DDG_CHALLENGE_HTML)
+        if "api.openalex.org" in url:
+            return httpx.Response(200, json=OPENALEX_FILTERED_ANN)
+        return httpx.Response(404, text="missing")
+
+    client = mock_client(handler)
+    router = SearchRouter(
+        [
+            ArxivAdapter(client=client, min_interval_seconds=0.0),
+            OpenWebAdapter(client=client, mailto=""),
+        ],
+        max_queries_per_cycle=2,
+        max_results_per_query=5,
+    )
+    router.begin_cycle()
+    results = router.search("ACORN filtered vector search")
+    assert results
+    assert results[0].source == "openalex"
+    assert results[0].url.startswith("https://")
+    assert router.history[0]["errors"]
+    assert any("arxiv" in err for err in router.history[0]["errors"])
 
 
 def test_context_dev_parses_results_and_retries_short_429(clock: FakeClock) -> None:

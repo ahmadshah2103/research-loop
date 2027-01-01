@@ -91,7 +91,7 @@ class SearchConfig:
     arxiv_min_interval_seconds: float = 3.0
     context_dev_api_key: str = ""
     context_dev_base_url: str = "https://api.context.dev/v1"
-    user_agent: str = "research-loop/0.2 (autonomous research; polite crawler)"
+    user_agent: str = "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)"
     max_retry_wait_seconds: float = 5.0
 
     def __post_init__(self) -> None:

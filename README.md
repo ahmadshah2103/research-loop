@@ -2,179 +2,142 @@
 
 24/7 autonomous research engine for people without large local GPUs. It rotates Gemini API keys first, falls back across OpenAI-compatible providers, and sleeps cleanly until quota refill instead of crashing or busy-looping. The engine *discovers* — following surprise and prediction error — rather than turning into an infinite scraper.
 
-## Vision
+Milestone 1 shipped the key-pool router and crash-safe state store. Milestone 2 added grounded search, the 4-stage cognitive loop, CLI, and dossier. Milestone 3 adds the Filtered ANN benchmark brief, 24/7 packaging, and an opt-in live search smoke test.
 
-Most "autonomous research" agents either burn a single API key until it rate-limits, or they wander a topic graph forever. `research-loop` is built to run unattended:
+## 2-minute quickstart
 
-- Stay within free-tier and multi-key budgets.
-- Keep a compact living memory so day 30 looks like day 1.
-- Prefer anomalies, contradictions, and failed predictions over popular topics.
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e .
 
-Milestone 1 shipped the substrate: a resilient LLM key-pool router and a crash-safe research state store. Milestone 2 adds pluggable grounded search, the 4-stage cognitive loop, a CLI, and an auditable dossier.
+export GEMINI_API_KEYS=key-one,key-two
+# optional grounded web search:
+# export CONTEXT_DEV_API_KEY=...
+
+research-loop init ./workspace \
+  --topic "Filtered ANN Search" \
+  --brief examples/filtered-ann/brief.md
+research-loop run ./workspace --cycles 3
+research-loop status ./workspace
+research-loop digest ./workspace
+```
+
+Leave it running:
+
+```bash
+research-loop run ./workspace --daemon
+```
+
+Search still works with **zero search API keys** via arXiv, OpenAlex, and DuckDuckGo. An LLM key is required to run cycles.
+
+## Keys and fallbacks
+
+| Variable | Purpose |
+| --- | --- |
+| `GEMINI_API_KEYS` | Comma-separated Gemini keys. Free-tier multi-key rotation is the default path. |
+| `GEMINI_MODEL` | Optional. Defaults to `gemini-2.5-flash`. |
+| `CONTEXT_DEV_API_KEY` | Optional Context.dev grounded web search. |
+| `OPENAI_API_KEYS` / `OPENAI_COMPAT_API_KEYS` | Optional OpenAI-compatible fallback. |
+| `OPENAI_BASE_URL`, `OPENAI_MODEL` | Fallback provider endpoint and model. |
+| `GROQ_API_KEY` | Optional Groq fallback when `config.yaml` names a `groq` provider. |
+| `OPENALEX_MAILTO` | Optional email for the OpenAlex polite pool. |
+| `RESEARCH_LOOP_CONFIG` | Optional path to YAML config. |
+
+Without `CONTEXT_DEV_API_KEY`, the search router uses arXiv first, then the open-web fallback (DuckDuckGo HTML/lite → OpenAlex → Wikipedia). DuckDuckGo sometimes answers cloud IPs with HTTP 202/403 challenge pages; that miss is ignored and OpenAlex still runs.
+
+YAML `${ENV_VAR}` interpolation is supported. See [`config.example.yaml`](config.example.yaml) and [`examples/filtered-ann/config.yaml`](examples/filtered-ann/config.yaml).
+
+## Filtered ANN benchmark
+
+The ready-to-run brief is [`examples/filtered-ann/brief.md`](examples/filtered-ann/brief.md). It covers predicate- and permission-filtered ANN search, selectivity cliffs across HNSW / IVF / DiskANN, ACORN, Filtered-DiskANN, CAPS, HQANN, pgvector iterative scans, Qdrant, Milvus, HoneyBee, and hierarchical path/ACL grants.
+
+```bash
+research-loop init ./workspace \
+  --topic "Filtered ANN Search" \
+  --brief examples/filtered-ann/brief.md
+research-loop run ./workspace --cycles 3
+research-loop run ./workspace --daemon
+research-loop status ./workspace
+research-loop digest ./workspace --output ./workspace/dossier.md
+```
+
+## 24/7 deployment
+
+### Docker Compose
+
+```bash
+cp .env.example .env   # put GEMINI_API_KEYS=... in .env
+mkdir -p workspace
+docker compose run --rm research-loop init /workspace \
+  --topic "Filtered ANN Search" \
+  --brief /app/examples/filtered-ann/brief.md
+docker compose up -d --build
+docker compose logs -f
+```
+
+The image is Python 3.12-slim, runs as a non-root user, and uses `ENTRYPOINT ["research-loop"]`. Compose sets `restart: unless-stopped`, mounts `./workspace:/workspace`, and starts `run /workspace --daemon`. `GEMINI_API_KEYS` is required; `CONTEXT_DEV_API_KEY` and fallback provider keys are optional.
+
+If the container cannot write the bind mount, make `./workspace` writable by uid 10001.
+
+### macOS launchd
+
+Template: [`deploy/launchd/com.research-loop.daemon.plist`](deploy/launchd/com.research-loop.daemon.plist). Replace every `REPLACE_WITH_*` placeholder, initialize the workspace once, then:
+
+```bash
+cp deploy/launchd/com.research-loop.daemon.plist ~/Library/LaunchAgents/
+launchctl load ~/Library/LaunchAgents/com.research-loop.daemon.plist
+```
+
+`RunAtLoad` and `KeepAlive` keep the daemon up. Stdout/stderr paths are in the plist. Full steps: [`deploy/launchd/README.md`](deploy/launchd/README.md).
+
+## Live search smoke test (opt-in, not CI)
+
+Default `pytest` is offline and excludes the `live` marker.
+
+```bash
+pytest -m live -s
+python scripts/smoke_live_search.py
+```
+
+The smoke run queries live arXiv, OpenAlex, and DuckDuckGo with short Filtered ANN keywords, checks deduped `http(s)` URLs, and fetches one abstract/page. DuckDuckGo blocking must not crash the run.
 
 ## Design principles
 
 1. **Follow surprise, not topics.** Living state stays in size-capped markdown: `beliefs.md`, `tensions.md`, `analogies.md`, `dead_ends.md`, `discoveries.md`, plus `archive/`.
 2. **Separate generating from judging.** Distinct LLM passes per cycle so the same model is never asked to invent and then bless its own ideas.
-3. **Aggressive compression (Day 30 = Day 1).** Hard item and byte caps on living files; overflow moves to `archive/` so nothing is lost.
-4. **Dry-vein / stagnation breaker.** `state.json` tracks consecutive cycles without a belief shift or tension resolution (`dry_cycles`). After 3 dry cycles the next Target stage is a forced zoom-out or lateral pivot.
+3. **Aggressive compression (Day 30 = Day 1).** Hard item and byte caps on living files; overflow moves to `archive/`.
+4. **Dry-vein / stagnation breaker.** After 3 dry cycles the next Target stage is a forced zoom-out or lateral pivot.
 5. **Resilient 24/7 routing.** Rotate keys, fall back across providers, isolate revoked keys, and sleep until the earliest refill window.
 6. **Ground every claim.** Search results and dossier citations carry verified `http`/`https` URLs.
 
-## Milestone 1 components
+## Components
 
 ### Key pool router (`research_loop.router`)
 
-- Typed `LLMRequest` / `LLMResponse` / `ProviderAdapter` interface (system prompt, messages, temperature, max tokens, optional JSON mode).
-- **Gemini adapter** over the Generative Language REST API (`httpx`, no vendor SDK). Parses `429`, `Retry-After` (seconds or HTTP-date), daily vs per-minute quota, `401`/`403`, and `5xx`.
-- **OpenAI-compatible adapter** with arbitrary `base_url` and extra headers (OpenAI, OpenRouter, Groq, Cerebras, local Ollama, …), including `x-ratelimit-reset-*`.
-- Multiple keys per provider, ordered provider fallback, sliding-window RPM, configurable RPD reset (`utc_midnight`, `pacific_midnight`, or `rolling_24h`), and per-key cooldowns. Gemini defaults to `gemini-2.5-flash` and Pacific midnight, matching Google AI Studio daily quota reset.
-- Optional router state persistence (`export_state()` / `save_state()`) keyed by masked `key_id` so cooldowns, RPD counters, and disabled flags survive restarts without writing raw API keys.
-- Hot-switch to the next eligible key on quota or transient errors. Bad keys are disabled without taking down the pool.
-- When every key is exhausted, compute the earliest refill timestamp and sleep via injectable `clock_fn` / `sleep_fn`. A clear error is raised only if no keys are configured or every key is permanently disabled.
+Typed Gemini and OpenAI-compatible adapters, multi-key rotation, RPM/RPD windows, `Retry-After` parsing, hot-switch on quota errors, and sleep-until-refill when every key is exhausted. Optional router state persistence never writes raw API keys.
 
 ### State store (`research_loop.state`)
 
-- Workspace with atomic `state.json` (`cycle_number`, `current_stage`, `dry_cycles`, `daily_counts`, `active_tension_id`, `last_updated`, metadata).
-- Five living markdown files plus `archive/` for overflow.
-- Every write goes to a same-directory temp file, `flush` + `os.fsync()`, then `os.replace()`.
-- Deterministic markdown entries (id, timestamp, content, metadata) that round-trip through parse/render.
-- Adding or updating entries enforces `max_items` and `max_bytes`; overflow is archived before the living file is replaced.
-- Overflow eviction prefers unpinned `resolved` / `superseded` entries, then other unpinned entries, and only then pinned items. Default caps are ~15–20 items and ~4–8 KB per living file.
-- `ResearchStateStore` is an alias of `StateStore`.
+Atomic `state.json` checkpoints, five living markdown files, archive overflow, and crash-safe writes (`flush` + `fsync` + `os.replace`).
 
-## Milestone 2 components
+### Grounded search (`research_loop.search`)
 
-### Pluggable grounded search (`research_loop.search`)
-
-- `SearchAdapter` protocol and typed `SearchResult` (`title`, `url`, `snippet`, `published_at`, `source`, `metadata`). Every result must carry a verified `http`/`https` URL.
-- **Context.dev adapter** (`CONTEXT_DEV_API_KEY`): `POST /v1/search`, honors `429` / `Retry-After`, and falls back instead of crashing.
-- **arXiv adapter**: free Atom API at `https://export.arxiv.org/api/query` with polite pacing. Parses title, abstract snippet, canonical abs URL, authors, and published date.
-- **Open web fallback**: DuckDuckGo HTML/lite, then OpenAlex, then Wikipedia — no API key required.
-- **URL fetcher**: `httpx` with timeout, byte-size cap, HTML-to-text extraction, and rejection of non-text responses.
-- **SearchRouter**: ordered fallback, canonical-URL dedupe, and a strict per-cycle query budget (default 3).
+Context.dev (optional), arXiv Atom API with AND-token queries, DuckDuckGo / OpenAlex / Wikipedia fallback, URL fetcher, canonical dedupe, and a per-cycle query budget.
 
 ### 4-stage cognitive loop (`research_loop.loop`)
 
-Each cycle checkpoints after every stage in `state.json` so a crash resumes at the next stage without repeating completed work.
-
-1. **Target** — read living state + `brief.md` and pick **one** falsifiable hypothesis or unresolved tension. If `dry_cycles >= 3`, force a zoom-out / lateral pivot.
-2. **Explore / Associate** — bounded grounded search using Stage 1 keyword `search_queries` (default 2), optional page fetches, prediction errors, and structural analogies. Every analogy must include `where_it_breaks`.
-3. **Cold Skeptic / Falsifier** — separate adversarial LLM call. Verdict is `survives`, `narrowed`, or `falsified`. Falsifications record *what killed it* (with URLs) in `dead_ends.md`. May spend one remaining query on `falsification_query`.
-4. **Compress** — update living files (`status: resolved` / `superseded`, `pinned` as needed), track `dry_cycles`, advance `cycle_number`, reset stage to `idle`, and persist router state when configured.
-
-LLM JSON is parsed defensively: markdown fences are stripped, required fields are validated, and malformed payloads are retried/repaired. Each stage uses its own temperature (`target=0.3`, `explore=0.7`, `falsify=0.1`, `repair=0.0`). URLs that never appeared in the cycle's search/fetch evidence are stripped before living-state writes and dossier rendering.
+Target → Explore → Falsify → Compress, with per-stage temperatures, keyword `search_queries`, mandatory `where_it_breaks`, and a code-level URL grounding filter.
 
 ### CLI
 
 ```bash
-research-loop init ./lab --topic "sparse coding and prediction error"
-research-loop run ./lab --cycles 3
-research-loop run ./lab --daemon
-research-loop status ./lab
-research-loop digest ./lab --output ./lab/dossier.md
+research-loop init ./workspace --topic "Filtered ANN Search" --brief examples/filtered-ann/brief.md
+research-loop run ./workspace --cycles 3
+research-loop run ./workspace --daemon
+research-loop status ./workspace
+research-loop digest ./workspace
 ```
-
-- `init` creates the workspace, `brief.md`, starter `config.yaml` (if absent), `state.json`, and living markdown files.
-- `run --cycles N` executes N cycles. `run --daemon` runs until SIGINT/SIGTERM. Rate-limit waits sleep until refill.
-- `status` prints cycle, stage, `dry_cycles`, living-file usage vs caps, active tension, and daily counts.
-- `digest` writes an auditable `dossier.md`: brief, metadata, belief shifts, analogies with `where_it_breaks`, dead ends, open tensions, experiment proposals, and a deduplicated citation index.
-
-## Configuration
-
-YAML supports `${ENV_VAR}` interpolation. Keys can also come from the environment.
-
-```yaml
-providers:
-  - name: gemini
-    type: gemini
-    priority: 0
-    model: gemini-2.5-flash
-    api_keys:
-      - ${GEMINI_API_KEY_1}
-      - ${GEMINI_API_KEY_2}
-    rpm: 15
-    rpd: 1500
-    rpd_reset: pacific_midnight   # or utc_midnight / rolling_24h
-    timeout_seconds: 60
-
-  - name: groq
-    type: openai_compatible
-    priority: 1
-    base_url: https://api.groq.com/openai/v1
-    model: llama-3.3-70b-versatile
-    api_keys:
-      - ${GROQ_API_KEY}
-    extra_headers: {}
-    rpm: 30
-    rpd: 1000
-    rpd_reset: utc_midnight
-
-state:
-  workspace_dir: ./workspace
-  caps:
-    beliefs: { max_items: 20, max_bytes: 6144 }
-    tensions: { max_items: 16, max_bytes: 5120 }
-    analogies: { max_items: 16, max_bytes: 4096 }
-    dead_ends: { max_items: 16, max_bytes: 5120 }
-    discoveries: { max_items: 20, max_bytes: 6144 }
-
-router:
-  default_cooldown_seconds: 60
-  transient_cooldown_seconds: 5
-
-search:
-  adapters: [context_dev, arxiv, open_web]
-  max_queries_per_cycle: 3
-  max_results_per_query: 5
-  fetch_top_pages: 2
-  timeout_seconds: 20
-  max_fetch_bytes: 500000
-  arxiv_min_interval_seconds: 3.0
-
-loop:
-  dry_cycle_threshold: 3
-  max_json_retries: 2
-  explore_queries: 2
-  falsify_queries: 1
-  persist_router_state: true
-  temperatures:
-    target: 0.3
-    explore: 0.7
-    falsify: 0.1
-    compress: 0.2
-    repair: 0.0
-```
-
-Environment fallbacks (comma-separated keys):
-
-- `GEMINI_API_KEYS`, `GEMINI_MODEL`
-- `OPENAI_API_KEYS` or `OPENAI_COMPAT_API_KEYS`, `OPENAI_BASE_URL`, `OPENAI_MODEL`
-- `CONTEXT_DEV_API_KEY` — optional grounded web search
-- `RESEARCH_LOOP_CONFIG` — path to a YAML file
-
-API keys are masked in logs, `repr()`, and error messages.
-
-See [`config.example.yaml`](config.example.yaml).
-
-## Quickstart
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-
-export GEMINI_API_KEY_1=...
-# optional:
-export CONTEXT_DEV_API_KEY=...
-
-research-loop init ./lab --topic "your research question"
-research-loop run ./lab --cycles 1
-research-loop status ./lab
-research-loop digest ./lab
-```
-
-Search still works without `CONTEXT_DEV_API_KEY` via arXiv and the open-web fallback. An LLM provider key is required to run cycles.
 
 ## Development
 
@@ -186,7 +149,7 @@ ruff check src tests
 pytest
 ```
 
-Python 3.11+ is required. Runtime dependencies are `httpx` and `pyyaml`. Tests mock LLM and HTTP; they make no live network calls.
+Python 3.11+ is required. Runtime dependencies are `httpx` and `pyyaml`. Default tests mock LLM and HTTP.
 
 ## License
 

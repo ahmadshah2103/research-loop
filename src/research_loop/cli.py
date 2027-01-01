@@ -33,7 +33,7 @@ providers:
     type: gemini
     model: gemini-2.5-flash
     api_keys:
-      - ${GEMINI_API_KEY_1}
+      - ${GEMINI_API_KEYS}
     rpm: 15
     rpd: 1500
     rpd_reset: pacific_midnight

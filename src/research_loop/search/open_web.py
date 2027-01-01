@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import time
+from collections.abc import Callable
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse
 
 import httpx
 
+from research_loop.router.headers import parse_retry_after
 from research_loop.search.errors import SearchError
 from research_loop.search.types import SearchResult
 from research_loop.search.urls import is_http_url
@@ -18,6 +22,17 @@ DDG_HTML = "https://html.duckduckgo.com/html/"
 DDG_LITE = "https://lite.duckduckgo.com/lite/"
 OPENALEX = "https://api.openalex.org/works"
 WIKIPEDIA = "https://en.wikipedia.org/w/api.php"
+DEFAULT_USER_AGENT = "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)"
+_DDG_BLOCK_STATUSES = {202, 403, 429}
+_DDG_CHALLENGE_MARKERS = (
+    "anomaly-modal",
+    "bots use duckduckgo too",
+    "challenge-form",
+    "anomaly.js",
+)
+
+ClockFn = Callable[[], float]
+SleepFn = Callable[[float], None]
 
 
 class OpenWebAdapter:
@@ -29,13 +44,21 @@ class OpenWebAdapter:
         self,
         *,
         timeout_seconds: float = 20.0,
-        user_agent: str = "research-loop/0.2",
+        user_agent: str = DEFAULT_USER_AGENT,
         client: httpx.Client | None = None,
+        mailto: str | None = None,
+        max_retry_wait_seconds: float = 5.0,
+        clock_fn: ClockFn | None = None,
+        sleep_fn: SleepFn | None = None,
     ) -> None:
         self.timeout_seconds = timeout_seconds
         self.user_agent = user_agent
         self._client = client
         self._owns_client = client is None
+        self.mailto = (mailto if mailto is not None else os.environ.get("OPENALEX_MAILTO", "")).strip()
+        self.max_retry_wait_seconds = max(0.0, max_retry_wait_seconds)
+        self.clock_fn: ClockFn = clock_fn or time.time
+        self.sleep_fn: SleepFn = sleep_fn or time.sleep
 
     def close(self) -> None:
         if self._owns_client and self._client is not None:
@@ -62,21 +85,26 @@ class OpenWebAdapter:
         return _dedupe(collected)[:limit]
 
     def _duckduckgo_html(self, query: str, *, limit: int) -> list[SearchResult]:
-        response = self._get(DDG_HTML, params={"q": query})
-        if response is None:
+        response = self._get(DDG_HTML, params={"q": query}, accept="text/html")
+        if response is None or is_ddg_challenge(response.text, response.status_code):
             return []
         return parse_ddg_html(response.text, limit=limit)
 
     def _duckduckgo_lite(self, query: str, *, limit: int) -> list[SearchResult]:
-        response = self._get(DDG_LITE, params={"q": query})
-        if response is None:
+        response = self._get(DDG_LITE, params={"q": query}, accept="text/html")
+        if response is None or is_ddg_challenge(response.text, response.status_code):
             return []
         return parse_ddg_lite(response.text, limit=limit)
 
     def _openalex(self, query: str, *, limit: int) -> list[SearchResult]:
+        params = {"search": query, "per-page": str(max(1, min(limit, 10)))}
+        if self.mailto:
+            params["mailto"] = self.mailto
         response = self._get(
             OPENALEX,
-            params={"search": query, "per-page": str(max(1, min(limit, 10)))},
+            params=params,
+            accept="application/json",
+            retry_rate_limit=True,
         )
         if response is None:
             return []
@@ -97,6 +125,7 @@ class OpenWebAdapter:
                 "format": "json",
                 "utf8": "1",
             },
+            accept="application/json",
         )
         if response is None:
             return []
@@ -106,21 +135,51 @@ class OpenWebAdapter:
             return []
         return parse_wikipedia(body, limit=limit)
 
-    def _get(self, url: str, *, params: dict[str, str]) -> httpx.Response | None:
+    def _get(
+        self,
+        url: str,
+        *,
+        params: dict[str, str],
+        accept: str = "*/*",
+        retry_rate_limit: bool = False,
+    ) -> httpx.Response | None:
+        response = self._send(url, params=params, accept=accept)
+        if response is None:
+            return None
+        if retry_rate_limit and response.status_code == 429:
+            for _ in range(2):
+                wait = parse_retry_after(
+                    response.headers.get("Retry-After"), now=self.clock_fn()
+                )
+                if wait is None:
+                    # OpenAlex shared-budget 429s often omit Retry-After.
+                    wait = 2.0
+                if not (0 < wait <= self.max_retry_wait_seconds):
+                    break
+                self.sleep_fn(wait)
+                response = self._send(url, params=params, accept=accept)
+                if response is None:
+                    return None
+                if response.status_code != 429:
+                    break
+        # DuckDuckGo answers automated clients with HTTP 202 challenge pages.
+        # Treat any non-200 as a miss so later producers (OpenAlex) still run.
+        if response.status_code != 200:
+            return None
+        return response
+
+    def _send(self, url: str, *, params: dict[str, str], accept: str) -> httpx.Response | None:
         client = self._ensure_client()
         try:
-            response = client.get(
+            return client.get(
                 url,
                 params=params,
-                headers={"User-Agent": self.user_agent, "Accept": "*/*"},
+                headers={"User-Agent": self.user_agent, "Accept": accept},
                 timeout=self.timeout_seconds,
                 follow_redirects=True,
             )
         except httpx.HTTPError:
             return None
-        if response.status_code >= 400:
-            return None
-        return response
 
     def _ensure_client(self) -> httpx.Client:
         if self._client is None:
@@ -129,7 +188,17 @@ class OpenWebAdapter:
         return self._client
 
 
+def is_ddg_challenge(html: str, status_code: int | None = None) -> bool:
+    """Return True when DuckDuckGo served a bot-challenge or rate-limit page."""
+    if status_code in _DDG_BLOCK_STATUSES:
+        return True
+    lowered = (html or "").lower()
+    return any(marker in lowered for marker in _DDG_CHALLENGE_MARKERS)
+
+
 def parse_ddg_html(html: str, *, limit: int = 5) -> list[SearchResult]:
+    if is_ddg_challenge(html):
+        return []
     parser = _DDGHTMLParser()
     parser.feed(html or "")
     parser.close()
@@ -152,6 +221,8 @@ def parse_ddg_html(html: str, *, limit: int = 5) -> list[SearchResult]:
 
 
 def parse_ddg_lite(html: str, *, limit: int = 5) -> list[SearchResult]:
+    if is_ddg_challenge(html):
+        return []
     parser = _DDGLiteParser()
     parser.feed(html or "")
     parser.close()

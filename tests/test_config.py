@@ -151,9 +151,7 @@ def test_example_yaml_gemini_uses_pacific_midnight(tmp_path: Path) -> None:
     config = load_config(
         path,
         environ={
-            "GEMINI_API_KEY_1": "gemini-key-aaaa1111",
-            "GEMINI_API_KEY_2": "gemini-key-bbbb2222",
-            "GROQ_API_KEY": "groq-key-cccc3333",
+            "GEMINI_API_KEYS": "gemini-key-aaaa1111,gemini-key-bbbb2222",
         },
     )
     gemini = next(p for p in config.providers if p.type == "gemini")

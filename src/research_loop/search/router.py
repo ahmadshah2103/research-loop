@@ -197,6 +197,9 @@ def _adapters_from_config(
                     timeout_seconds=config.timeout_seconds,
                     user_agent=config.user_agent,
                     client=client,
+                    max_retry_wait_seconds=config.max_retry_wait_seconds,
+                    clock_fn=clock_fn,
+                    sleep_fn=sleep_fn,
                 )
             )
     return built
