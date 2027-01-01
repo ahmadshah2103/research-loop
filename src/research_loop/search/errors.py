@@ -25,3 +25,7 @@ class QueryBudgetExceeded(SearchError):
 
 class InvalidSearchURL(SearchError):
     """Raised when a result URL is missing or is not http(s)."""
+
+
+class UnsafeFetchURL(SearchError):
+    """Raised when a URL is blocked by SSRF or scheme checks."""

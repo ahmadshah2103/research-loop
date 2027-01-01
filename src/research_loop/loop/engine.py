@@ -29,10 +29,13 @@ from research_loop.loop.grounding import (
 from research_loop.loop.jsonutil import JSONParseError, extract_json_object
 from research_loop.loop.prior_art import (
     PriorArtVerdict,
+    apply_same_cycle_coverage,
+    collect_same_cycle_evidence,
     fallback_prior_art_verdict,
     generate_prior_art_queries,
     ground_prior_art_verdict,
     proposed_mechanism,
+    same_cycle_evidence_as_hits,
     should_run_prior_art,
 )
 from research_loop.loop.prompts import (
@@ -42,6 +45,7 @@ from research_loop.loop.prompts import (
     PRIOR_ART_SYSTEM,
     REPAIR_SYSTEM,
     TARGET_SYSTEM,
+    cognitive_phase_for,
 )
 from research_loop.loop.queries import extract_keyword_query
 from research_loop.loop.schemas import (
@@ -59,7 +63,9 @@ from research_loop.search.router import SearchRouter
 from research_loop.search.urls import canonicalize_url
 from research_loop.state.checkpoint import Checkpoint
 from research_loop.state.models import FrontierHistory, FrontierThread
+from research_loop.state.snapshots import write_cycle_snapshot
 from research_loop.state.store import StateStore
+from research_loop.state.telemetry import TelemetryStore
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +90,8 @@ class CognitiveLoop:
         persist_router: Callable[[], None] | None = None,
         stop_event: threading.Event | None = None,
         after_stage: AfterStageFn | None = None,
+        telemetry: TelemetryStore | None = None,
+        secrets: list[str] | None = None,
     ) -> None:
         self.store = store
         self.llm = llm
@@ -93,24 +101,51 @@ class CognitiveLoop:
         self.persist_router = persist_router
         self.stop_event = stop_event
         self.after_stage = after_stage
+        self.telemetry = telemetry or TelemetryStore(store.workspace, secrets=secrets)
         self.llm_calls = 0
         self._cycle_dropped: list[str] = []
+        self._search_history_index = 0
 
     def run_cycles(self, n: int) -> list[CompressResult]:
         results: list[CompressResult] = []
-        for _ in range(max(0, n)):
-            self._raise_if_stopped()
-            results.append(self.run_cycle())
+        checkpoint = self.store.load_checkpoint()
+        self.telemetry.mark_running(cycle=checkpoint.cycle_number, stage=checkpoint.current_stage)
+        try:
+            for _ in range(max(0, n)):
+                self._raise_if_stopped()
+                results.append(self.run_cycle())
+        except RouterStoppedError:
+            paused = self.store.load_checkpoint().current_stage != "idle"
+            self.telemetry.mark_stopped(paused=paused, blocker="stopped by operator")
+            raise
+        except Exception as exc:
+            self.telemetry.mark_error(str(exc))
+            raise
+        self.telemetry.mark_completed()
         return results
 
     def run_daemon(self) -> None:
-        while True:
-            self._raise_if_stopped()
-            self.run_cycle()
+        checkpoint = self.store.load_checkpoint()
+        self.telemetry.mark_running(cycle=checkpoint.cycle_number, stage=checkpoint.current_stage)
+        try:
+            while True:
+                self._raise_if_stopped()
+                self.run_cycle()
+        except RouterStoppedError:
+            paused = self.store.load_checkpoint().current_stage != "idle"
+            self.telemetry.mark_stopped(paused=paused, blocker="stopped by operator")
+            raise
+        except Exception as exc:
+            self.telemetry.mark_error(str(exc))
+            raise
 
     def run_cycle(self) -> CompressResult:
         checkpoint = self.store.load_checkpoint()
         scratch = dict(checkpoint.metadata.get("scratch") or {})
+        self.telemetry.mark_running(
+            cycle=checkpoint.cycle_number + (0 if checkpoint.current_stage != "idle" else 1),
+            stage=checkpoint.current_stage if checkpoint.current_stage != "idle" else "target",
+        )
         if checkpoint.current_stage == "idle":
             checkpoint.current_stage = "target"
             checkpoint.metadata["scratch"] = {}
@@ -119,11 +154,13 @@ class CognitiveLoop:
             scratch = {}
             self.search.begin_cycle(queries_used=0)
             self._cycle_dropped = []
+            self._search_history_index = 0
         else:
             used = int(scratch.get("queries_used") or 0)
             self.search.begin_cycle(queries_used=used)
             if self.search.history == [] and scratch.get("search_history"):
                 self.search.history = list(scratch.get("search_history") or [])
+            self._search_history_index = 0
         self.search.configure_prior_art(
             budget=self.loop_config.prior_art_queries if self.loop_config.prior_art_enabled else 0,
             used=int(scratch.get("prior_art_queries_used") or 0),
@@ -215,6 +252,7 @@ class CognitiveLoop:
             "consecutive_same_frontier": history.consecutive_same_frontier,
             "recent_frontier_threads": recent_threads,
             "frontier_history": checkpoint.frontier_history,
+            "cognitive_phase": cognitive_phase_for("target"),
             "instruction": instruction,
         }
         data = self._complete_json(
@@ -256,6 +294,11 @@ class CognitiveLoop:
             "search_results": evidence_pack,
             "fetched_pages": fetched,
             "query_budget_remaining": self.search.remaining,
+            "cognitive_phase": cognitive_phase_for("explore"),
+            "instruction": (
+                "Stay 100% optimistic, divergent, and associative. Do not falsify, "
+                "narrow, or apply prior-art skepticism in this stage."
+            ),
         }
         data = self._complete_json(
             EXPLORE_SYSTEM,
@@ -280,14 +323,16 @@ class CognitiveLoop:
                 adversarial_hits = [item.to_dict() for item in hits]
             except QueryBudgetExceeded:
                 adversarial_hits = []
+        self._flush_search_telemetry()
         user = {
             "target": target.to_dict(),
             "explore": explore.to_dict(),
             "adversarial_search": adversarial_hits,
+            "cognitive_phase": cognitive_phase_for("falsify"),
             "instruction": (
-                "Demand specific numbers, quantitative failure regimes, or cited counterexamples. "
-                "Qualitative restatements of the brief are not survival. "
-                "A survives verdict requires at least one grounded source URL."
+                "Phase B skeptical rigor starts now. Demand specific numbers, quantitative "
+                "failure regimes, or cited counterexamples. Qualitative restatements of the "
+                "brief are not survival. A survives verdict requires at least one grounded source URL."
             ),
         }
         data = self._complete_json(
@@ -325,15 +370,26 @@ class CognitiveLoop:
                     "results": [item.to_dict() for item in hits],
                 }
             )
+        self._flush_search_telemetry()
+        same_cycle = collect_same_cycle_evidence(
+            search_results=list(explore.search_results),
+            fetched_pages=list(explore.fetched_pages),
+            extra_results=list(falsify.search_results),
+        )
+        combined_hits = list(evidence_pack) + same_cycle_evidence_as_hits(same_cycle)
         user = {
             "mechanism": mechanism,
             "target": target.to_dict(),
             "falsify": falsify.to_dict(),
             "checked_queries": queries,
             "prior_art_hits": evidence_pack,
+            "same_cycle_evidence": same_cycle,
+            "cognitive_phase": cognitive_phase_for("prior_art"),
             "instruction": (
-                "Classify the proposed mechanism against the retrieved prior-art hits. "
-                "Use only URLs from prior_art_hits. Do not invent citations."
+                "Classify the proposed mechanism against BOTH the dedicated prior-art hits "
+                "AND same-cycle evidence already fetched earlier in this cycle. "
+                "If a same-cycle paper already covers the mechanism, classify already_exists. "
+                "Use only URLs from prior_art_hits or same_cycle_evidence. Do not invent citations."
             ),
         }
         try:
@@ -344,7 +400,7 @@ class CognitiveLoop:
                 prior_art_required=True,
                 stage="prior_art",
             )
-            data["search_results"] = evidence_pack
+            data["search_results"] = combined_hits
             if not data.get("checked_queries"):
                 data["checked_queries"] = queries
             if not data.get("mechanism"):
@@ -355,10 +411,13 @@ class CognitiveLoop:
             verdict = fallback_prior_art_verdict(
                 mechanism=mechanism,
                 queries=queries,
-                search_results=evidence_pack,
+                search_results=combined_hits,
             )
+        verdict = apply_same_cycle_coverage(
+            verdict, mechanism=mechanism, same_cycle_evidence=same_cycle
+        )
         verdict.checked_queries = list(queries)
-        verdict.search_results = evidence_pack
+        verdict.search_results = combined_hits
         allowed = self._allowed_urls(explore, falsify, prior_art=verdict)
         grounded, dropped = ground_prior_art_verdict(verdict, allowed)
         record_dropped(dropped, where="prior_art")
@@ -436,6 +495,8 @@ class CognitiveLoop:
         if falsify.verdict == "falsified" or result.tension_resolved:
             checkpoint.active_tension_id = None
         self.store.save_checkpoint(checkpoint)
+        self.telemetry.mark_stage(cycle=checkpoint.cycle_number, stage="idle")
+        write_cycle_snapshot(self.store.workspace, checkpoint.cycle_number)
         if self.persist_router is not None:
             self.persist_router()
         if self.after_stage is not None:
@@ -478,14 +539,19 @@ class CognitiveLoop:
                 if attempt == 0
                 else self.loop_config.temperature_for("repair")
             )
-            response = self.llm.complete(
-                LLMRequest(
-                    prompt=request_prompt,
-                    system=request_system,
-                    temperature=temperature,
-                    json_mode=True,
+            try:
+                response = self.llm.complete(
+                    LLMRequest(
+                        prompt=request_prompt,
+                        system=request_system,
+                        temperature=temperature,
+                        json_mode=True,
+                    )
                 )
-            )
+            except Exception as exc:
+                self.telemetry.record_llm_failure(str(exc))
+                raise
+            self.telemetry.record_llm_success(response.usage)
             self.llm_calls += 1
             raw_text = response.text
             try:
@@ -524,13 +590,14 @@ class CognitiveLoop:
             "prior_art": prior_art.to_dict(),
             "living_state": living_snapshot(self.store, full=True),
             "allowed_urls": sorted(allowed),
+            "cognitive_phase": cognitive_phase_for("compress"),
             "instruction": (
-                "Merge and sharpen beliefs, keep contradicting evidence on tensions, "
-                "reject near-duplicate analogy domains, update matching open tensions in place, "
-                "and emit concrete experiment proposals. Pass evidence_quote for quantitative claims. "
-                "If falsify.repaired_mechanism is present, record it as an open tension. "
-                "If prior_art.classification is already_exists, do not claim novelty or emit "
-                "experiment proposals."
+                "Phase B skeptical compression. Merge and sharpen beliefs, keep contradicting "
+                "evidence on tensions, reject near-duplicate analogy domains, update matching "
+                "open tensions in place, and emit concrete experiment proposals. Pass evidence_quote "
+                "for quantitative claims. If falsify.repaired_mechanism is present, record it as an "
+                "open tension. If prior_art.classification is already_exists, do not claim novelty "
+                "or emit experiment proposals."
             ),
         }
         try:
@@ -563,6 +630,7 @@ class CognitiveLoop:
                     "results": [item.to_dict() for item in results],
                 }
             )
+        self._flush_search_telemetry()
         return pack
 
     def _fetch_top(self, evidence_pack: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -615,8 +683,19 @@ class CognitiveLoop:
         checkpoint.current_stage = next_stage
         checkpoint.metadata["scratch"] = scratch
         self.store.save_checkpoint(checkpoint)
+        cycle = checkpoint.cycle_number + (0 if next_stage == "idle" else 1)
+        self.telemetry.mark_stage(cycle=cycle, stage=next_stage)
         if self.after_stage is not None:
             self.after_stage(next_stage, checkpoint)
+
+    def _flush_search_telemetry(self) -> None:
+        checkpoint = self.store.load_checkpoint()
+        cycle = checkpoint.cycle_number + (0 if checkpoint.current_stage == "idle" else 1)
+        history = list(self.search.history)
+        for block in history[self._search_history_index :]:
+            if isinstance(block, dict):
+                self.telemetry.record_search_block(cycle, block)
+        self._search_history_index = len(history)
 
     def _raise_if_stopped(self) -> None:
         if self.stop_event is not None and self.stop_event.is_set():

@@ -2,7 +2,7 @@
 
 24/7 autonomous research engine for people without large local GPUs. It rotates Gemini API keys first, falls back across OpenAI-compatible providers, and sleeps cleanly until quota refill instead of crashing or busy-looping. The engine *discovers* — following surprise and prediction error — rather than turning into an infinite scraper.
 
-Milestone 1 shipped the key-pool router and crash-safe state store. Milestone 2 added grounded search, the 4-stage cognitive loop, CLI, and dossier. Milestone 3 adds the Filtered ANN benchmark brief, 24/7 packaging, and an opt-in live search smoke test. v0.2 fixed live-benchmark routing, merge search, compression, and citations. v0.3 adds verbatim-quote grounding for numeric claims, engineering-result preservation, compressor/dossier repairs, and a constructive critic. v0.4 adds a mandatory prior-art / literature-review gate and frontier rotation so multi-cycle runs cover the research frontier instead of reinventing published mechanisms.
+Milestone 1 shipped the key-pool router and crash-safe state store. Milestone 2 added grounded search, the 4-stage cognitive loop, CLI, and dossier. Milestone 3 adds the Filtered ANN benchmark brief, 24/7 packaging, and an opt-in live search smoke test. v0.2 fixed live-benchmark routing, merge search, compression, and citations. v0.3 adds verbatim-quote grounding for numeric claims, engineering-result preservation, compressor/dossier repairs, and a constructive critic. v0.4 adds a mandatory prior-art / literature-review gate and frontier rotation so multi-cycle runs cover the research frontier instead of reinventing published mechanisms. v0.5 productionizes the engine for open-source use: same-cycle prior-art evidence, a two-phase optimistic-then-skeptical loop, crash-safe telemetry, a localhost control API, and security hardening.
 
 ## 2-minute quickstart
 
@@ -28,6 +28,83 @@ Leave it running:
 ```bash
 research-loop run ./workspace --daemon
 ```
+
+## Local control API
+
+Paste provider keys once, then drive projects from the localhost API (the Tauri desktop app uses this contract):
+
+```bash
+research-loop serve --host 127.0.0.1 --port 8765
+```
+
+The server binds to loopback only. Non-loopback binds are refused unless you pass `--allow-non-loopback`. CORS allows `http://localhost:*`, `http://127.0.0.1:*`, `tauri://localhost`, and `https://tauri.localhost`.
+
+```bash
+curl -s http://127.0.0.1:8765/api/v1/health
+curl -s -X PUT http://127.0.0.1:8765/api/v1/keys \
+  -H 'Content-Type: application/json' \
+  -d '{"provider":"gemini","api_keys":["YOUR_KEY"]}'
+curl -s -X POST http://127.0.0.1:8765/api/v1/projects \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Sparse coding","topic":"sparse coding","goal":"Test inhibition","max_cycles":3}'
+```
+
+`GET /api/v1/keys` never returns raw secrets. Keys are stored in `~/.config/research-loop/secrets.json` with `0o600` permissions. Projects live under `~/.local/share/research-loop/projects` by default. Use `POST /api/v1/projects/{id}/start`, `/stop`, and `/continue` to run, halt, and resume a background worker. Project detail includes telemetry, search history, blockers, and the living Markdown files.
+
+A separate Tauri desktop shell can compile a TypeScript UI against this API: paste a key, see each research project as a row, open it for cycle/stage/sources/tokens/errors, and start, stop, or continue the run.
+
+## MCP server for local agents
+
+Claude Code, Codex, and Cursor can attach to the same local projects through stdio MCP:
+
+```bash
+research-loop serve --host 127.0.0.1 --port 8765
+research-loop mcp
+```
+
+Ready-to-paste config:
+
+```json
+{
+  "mcpServers": {
+    "research-loop": {
+      "command": "research-loop",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Claude Code (`~/.claude.json` or project `.mcp.json`) and Cursor (`.cursor/mcp.json`) use that `mcpServers` shape. Codex uses the same command in its MCP server list:
+
+```toml
+[mcp_servers.research-loop]
+command = "research-loop"
+args = ["mcp"]
+```
+
+Safe tools: `list_projects`, `get_project_status`, `get_project_results`, `create_project`, `start_project`, `stop_project`, `continue_project`, `request_escalation`. MCP never exposes delete, wipe, shell, file overwrite, or API-key read/write. Sensitive requests are refused, written to `escalations.json` as `pending`, and must be approved by a human:
+
+```bash
+research-loop escalations
+research-loop escalations --resolve esc_... --decision approve
+# or deny
+curl -s http://127.0.0.1:8765/api/v1/escalations
+curl -s -X POST http://127.0.0.1:8765/api/v1/escalations/esc_.../resolve \
+  -H 'Content-Type: application/json' \
+  -d '{"decision":"deny"}'
+```
+
+Each completed cycle is copied to `snapshots/cycle_XXXX/` and is never overwritten.
+
+## Other domains
+
+The loop is domain-agnostic. Example briefs:
+
+- [`examples/filtered-ann/brief.md`](examples/filtered-ann/brief.md)
+- [`examples/algorithms/brief.md`](examples/algorithms/brief.md)
+- [`examples/biotech/brief.md`](examples/biotech/brief.md)
+- [`examples/product-strategy/brief.md`](examples/product-strategy/brief.md)
 
 Search still works with **zero search API keys** via arXiv, OpenAlex, and DuckDuckGo. An LLM key is required to run cycles.
 
@@ -111,7 +188,8 @@ The smoke run queries live arXiv, OpenAlex, and DuckDuckGo with short Filtered A
 3. **Aggressive compression (Day 30 = Day 1).** Hard item and byte caps on living files; overflow moves to `archive/`.
 4. **Dry-vein / stagnation breaker.** After 3 dry cycles the next Target stage is a forced zoom-out or lateral pivot.
 5. **Frontier rotation.** After `max_consecutive_same_frontier` cycles (default 2) on the same sub-question or tension cluster, Stage 1 must rotate to an under-explored open tension or a different sub-question from `brief.md`, even when `dry_cycles == 0`. Dry-cycle pivots stay independent.
-6. **Mandatory prior-art gate.** After Falsify, a cold literature-review pass classifies each surviving, narrowed, or repaired mechanism as `already_exists`, `incremental_variant`, or `genuinely_open_gap`. Mechanisms that already exist cannot claim novelty or emit experiment proposals.
+6. **Mandatory prior-art gate.** After Falsify, a cold literature-review pass classifies each surviving, narrowed, or repaired mechanism as `already_exists`, `incremental_variant`, or `genuinely_open_gap`. The gate sees both its dedicated literature search and papers already fetched earlier in the same cycle, so a mechanism cannot be marked novel when that evidence already covers it. Mechanisms that already exist cannot claim novelty or emit experiment proposals.
+6b. **Two-phase cognition.** Stages 1–2 stay 100% optimistic, divergent, and associative. Stage 3 and later switch to skeptical falsification, prior-art auditing, and compression.
 7. **Resilient 24/7 routing.** Rotate keys, fall back across providers, isolate revoked keys, and sleep until the earliest refill window.
 8. **Ground every claim.** Search results and dossier citations carry verified `http`/`https` URLs. Beliefs and discoveries with zero grounded URLs stay in `tensions.md` as unverified. Quantitative claims also need a verbatim `evidence_quote` that appears in the cited source text. Prior-art citations are URL-grounded the same way.
 9. **Compress with a separate LLM pass.** Stage 4 merges beliefs, drops near-duplicate analogies, updates matching tensions in place, and writes concrete experiment proposals, with a deterministic fallback if the compressor JSON is invalid. Experiment proposals are emitted only for `incremental_variant` and `genuinely_open_gap` mechanisms.
@@ -125,7 +203,7 @@ Typed Gemini and OpenAI-compatible adapters, multi-key rotation, RPM/RPD windows
 
 ### State store (`research_loop.state`)
 
-Atomic `state.json` checkpoints, five living markdown files, archive overflow, and crash-safe writes (`flush` + `fsync` + `os.replace`).
+Atomic `state.json` checkpoints, `telemetry.json` (status, tokens, error rate, search history, blockers), five living markdown files, archive overflow, and crash-safe writes (`flush` + `fsync` + `os.replace`).
 
 ### Grounded search (`research_loop.search`)
 
@@ -133,7 +211,7 @@ Context.dev (optional), arXiv Atom API with AND-token queries, DuckDuckGo / Open
 
 ### Cognitive loop (`research_loop.loop`)
 
-Target → Explore → Falsify → Prior-Art → Compress, with per-stage temperatures, keyword `search_queries`, mandatory `where_it_breaks`, quantitative Stage 3 falsification plus `repaired_mechanism`, a mandatory prior-art gate (`prior_art_enabled`, default on) with a dedicated literature-search budget, frontier rotation (`max_consecutive_same_frontier`, default 2), an LLM compressor, a hard citation gate, verbatim-quote checks for numeric claims, and a code-level URL grounding filter. Mid-cycle crashes resume at `prior_art` or `compress` from `state.json`.
+Target → Explore → Falsify → Prior-Art → Compress, with per-stage temperatures, keyword `search_queries`, mandatory `where_it_breaks`, quantitative Stage 3 falsification plus `repaired_mechanism`, a mandatory prior-art gate (`prior_art_enabled`, default on) with a dedicated literature-search budget plus same-cycle evidence, frontier rotation (`max_consecutive_same_frontier`, default 2), an LLM compressor, a hard citation gate, verbatim-quote checks for numeric claims, and a code-level URL grounding filter. Mid-cycle crashes resume at `prior_art` or `compress` from `state.json`. Per-project telemetry is persisted atomically in `telemetry.json`.
 
 ### CLI
 
@@ -143,7 +221,12 @@ research-loop run ./workspace --cycles 3
 research-loop run ./workspace --daemon
 research-loop status ./workspace
 research-loop digest ./workspace
+research-loop serve --host 127.0.0.1 --port 8765
+research-loop mcp
+research-loop escalations
 ```
+
+See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Development
 

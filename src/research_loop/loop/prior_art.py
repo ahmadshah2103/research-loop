@@ -15,6 +15,74 @@ from research_loop.search.urls import extract_http_urls, is_http_url
 PRIOR_ART_CLASSES = ("already_exists", "incremental_variant", "genuinely_open_gap")
 
 _TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_\-]*")
+_STOPWORDS = {
+    "the",
+    "and",
+    "for",
+    "with",
+    "that",
+    "this",
+    "from",
+    "into",
+    "onto",
+    "over",
+    "under",
+    "when",
+    "than",
+    "then",
+    "also",
+    "using",
+    "used",
+    "use",
+    "via",
+    "are",
+    "was",
+    "were",
+    "been",
+    "being",
+    "have",
+    "has",
+    "had",
+    "not",
+    "but",
+    "its",
+    "their",
+    "our",
+    "can",
+    "may",
+    "will",
+    "would",
+    "should",
+    "could",
+    "about",
+    "after",
+    "before",
+    "between",
+    "through",
+    "during",
+    "without",
+    "within",
+    "across",
+    "based",
+    "such",
+    "more",
+    "most",
+    "some",
+    "any",
+    "all",
+    "each",
+    "other",
+    "mechanism",
+    "proposed",
+    "hypothesis",
+    "predicts",
+    "prediction",
+    "research",
+    "study",
+    "paper",
+    "result",
+    "results",
+}
 
 # Core mechanism tokens mapped onto standard literature synonyms.
 _SYNONYMS: dict[str, str] = {
@@ -244,6 +312,133 @@ def ground_prior_art_verdict(
     return verdict, dropped
 
 
+def collect_same_cycle_evidence(
+    *,
+    search_results: list[dict[str, Any]] | None = None,
+    fetched_pages: list[dict[str, Any]] | None = None,
+    extra_results: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Flatten papers and pages already retrieved earlier in the current cycle."""
+    evidence: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _add(item: dict[str, Any], *, query: str = "") -> None:
+        url = str(item.get("url") or "").strip()
+        if not url or url in seen:
+            return
+        seen.add(url)
+        evidence.append(
+            {
+                "query": query,
+                "title": str(item.get("title") or ""),
+                "url": url,
+                "snippet": str(item.get("snippet") or item.get("text") or "")[:2000],
+                "text": str(item.get("text") or "")[:4000],
+                "source": str(item.get("source") or "same_cycle"),
+            }
+        )
+
+    for block in search_results or []:
+        if not isinstance(block, dict):
+            continue
+        query = str(block.get("query") or "")
+        rows = block.get("results") if "results" in block else [block]
+        for item in rows or []:
+            if isinstance(item, dict):
+                _add(item, query=query)
+    for page in fetched_pages or []:
+        if isinstance(page, dict):
+            _add(page)
+    for item in extra_results or []:
+        if isinstance(item, dict):
+            if "results" in item:
+                query = str(item.get("query") or "")
+                for row in item.get("results") or []:
+                    if isinstance(row, dict):
+                        _add(row, query=query)
+            else:
+                _add(item)
+    return evidence
+
+
+def covering_same_cycle_evidence(
+    mechanism: str,
+    evidence: list[dict[str, Any]],
+    *,
+    min_overlap: int = 3,
+    min_ratio: float = 0.6,
+) -> list[dict[str, Any]]:
+    """Return same-cycle papers whose title/snippet/text already cover *mechanism*."""
+    mech_tokens = _coverage_tokens(mechanism)
+    if len(mech_tokens) < min_overlap:
+        return []
+    covering: list[dict[str, Any]] = []
+    needed = max(min_overlap, int(round(min_ratio * len(mech_tokens))))
+    for item in evidence:
+        # Match the paper itself. Do not use the search query: every hit from a
+        # related query would otherwise look like prior art for the mechanism.
+        blob = " ".join(str(item.get(field) or "") for field in ("title", "snippet", "text"))
+        overlap = mech_tokens & _coverage_tokens(blob)
+        title_overlap = mech_tokens & _coverage_tokens(str(item.get("title") or ""))
+        if len(overlap) >= needed and len(title_overlap) >= min(2, needed):
+            covering.append(item)
+    return covering
+
+
+def apply_same_cycle_coverage(
+    verdict: PriorArtVerdict,
+    *,
+    mechanism: str,
+    same_cycle_evidence: list[dict[str, Any]],
+) -> PriorArtVerdict:
+    """Never mark a mechanism novel when same-cycle evidence already covers it."""
+    covering = covering_same_cycle_evidence(mechanism, same_cycle_evidence)
+    if not covering:
+        return verdict
+    if verdict.classification != "genuinely_open_gap":
+        if not verdict.closest_prior_urls:
+            top = covering[0]
+            if top.get("url"):
+                verdict.closest_prior_urls = [str(top["url"])]
+            if not verdict.closest_prior_work:
+                verdict.closest_prior_work = str(top.get("title") or "same-cycle evidence")
+        return verdict
+    top = covering[0]
+    verdict.classification = "already_exists"
+    verdict.closest_prior_work = str(top.get("title") or "same-cycle evidence")
+    urls = [str(item.get("url")) for item in covering if item.get("url")]
+    verdict.closest_prior_urls = urls[:4]
+    verdict.delta = ""
+    extra = (
+        "Same-cycle evidence already retrieved earlier in this cycle covers the "
+        f"proposed mechanism: {verdict.closest_prior_work}."
+    )
+    verdict.rationale = f"{verdict.rationale} {extra}".strip() if verdict.rationale else extra
+    return verdict
+
+
+def same_cycle_evidence_as_hits(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Wrap same-cycle papers in the prior-art search-results shape for grounding."""
+    if not evidence:
+        return []
+    return [
+        {
+            "query": "same-cycle evidence",
+            "results": [
+                {
+                    "title": item.get("title") or "",
+                    "url": item.get("url") or "",
+                    "snippet": item.get("snippet") or item.get("text") or "",
+                    "source": item.get("source") or "same_cycle",
+                }
+                for item in evidence
+                if item.get("url")
+            ],
+            "same_cycle": True,
+        }
+    ]
+
+
 def fallback_prior_art_verdict(
     *,
     mechanism: str,
@@ -286,6 +481,34 @@ def _flatten_hits(search_results: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if isinstance(item, dict) and item.get("url"):
                 hits.append(item)
     return hits
+
+
+def _significant_tokens(text: str) -> set[str]:
+    tokens: set[str] = set()
+    for raw in _TOKEN_RE.findall(text or ""):
+        token = raw.lower().replace("_", "-")
+        if len(token) < 3 or token in _STOPWORDS:
+            continue
+        tokens.add(token)
+        mapped = _SYNONYMS.get(token)
+        if mapped:
+            tokens.update(
+                part
+                for part in mapped.replace("-", " ").split()
+                if len(part) >= 3 and part not in _STOPWORDS
+            )
+    return tokens
+
+
+def _coverage_tokens(text: str) -> set[str]:
+    """Tokenize for same-cycle coverage without synonym expansion."""
+    tokens: set[str] = set()
+    for raw in _TOKEN_RE.findall(text or ""):
+        token = raw.lower().replace("_", "-")
+        if len(token) < 3 or token in _STOPWORDS:
+            continue
+        tokens.add(token)
+    return tokens
 
 
 def _clip_query(text: str, *, max_words: int = 8) -> str:

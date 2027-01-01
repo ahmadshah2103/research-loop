@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from research_loop.search.errors import InvalidSearchURL
+from research_loop.search.errors import InvalidSearchURL, UnsafeFetchURL
 
 _TRACKING_PARAMS = {
     "utm_source",
@@ -37,6 +37,19 @@ def require_http_url(url: str | None) -> str:
     if not is_http_url(url):
         raise InvalidSearchURL(f"Search results require a verified http(s) URL, got {url!r}")
     return str(url).strip()
+
+
+def require_safe_http_url(url: str | None, *, resolve_dns: bool = True) -> str:
+    """Require http(s) and reject private, loopback, metadata, and credentialed URLs."""
+    from research_loop.security import url_is_safe_to_fetch
+
+    try:
+        target = require_http_url(url)
+    except InvalidSearchURL as exc:
+        raise UnsafeFetchURL(str(exc)) from exc
+    if not url_is_safe_to_fetch(target, resolve_dns=resolve_dns):
+        raise UnsafeFetchURL(f"Refusing to fetch unsafe URL {target!r}")
+    return target
 
 
 def canonicalize_url(url: str) -> str:

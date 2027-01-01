@@ -1,0 +1,17 @@
+# Example workspace config for a product-strategy research project.
+providers:
+  - name: gemini
+    type: gemini
+    model: gemini-3.5-flash-lite
+    api_keys:
+      - ${GEMINI_API_KEYS}
+
+search:
+  adapters: [open_web]
+  mode: fallback
+  max_queries_per_cycle: 3
+
+loop:
+  prior_art_enabled: true
+  prior_art_queries: 2
+  max_consecutive_same_frontier: 2

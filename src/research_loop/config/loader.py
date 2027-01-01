@@ -9,6 +9,7 @@ from typing import Any
 
 import yaml
 
+from research_loop.config.keystore import keys_for_provider, load_keystore
 from research_loop.config.models import (
     DEFAULT_SEARCH_ADAPTERS,
     AppConfig,
@@ -227,8 +228,12 @@ def load_config(
         raise ConfigError("providers must be a list")
     providers = [_provider_from_mapping(item, i) for i, item in enumerate(providers_raw)]
     _merge_env_keys(providers, env)
+    _merge_keystore_keys(providers)
     if not providers:
         providers = _providers_from_env(env)
+        _merge_keystore_keys(providers)
+        if not providers:
+            providers = _providers_from_keystore()
 
     router_raw = raw.get("router") or {}
     if not isinstance(router_raw, dict):
@@ -274,6 +279,66 @@ def load_config(
     return config
 
 
+def _merge_keystore_keys(providers: list[ProviderConfig]) -> None:
+    store = load_keystore()
+    if not store:
+        return
+    gemini_keys = store.get("gemini") or []
+    openai_keys = (store.get("openai") or []) + (store.get("openai_compatible") or [])
+    groq_keys = store.get("groq") or []
+    for provider in providers:
+        if provider.type == "gemini":
+            for key in gemini_keys:
+                if key not in provider.api_keys:
+                    provider.api_keys.append(key)
+        elif provider.type == "openai_compatible":
+            extra = groq_keys if provider.name == "groq" else openai_keys
+            for key in extra:
+                if key not in provider.api_keys:
+                    provider.api_keys.append(key)
+
+
+def _providers_from_keystore() -> list[ProviderConfig]:
+    providers: list[ProviderConfig] = []
+    gemini_keys = keys_for_provider("gemini")
+    if gemini_keys:
+        providers.append(
+            ProviderConfig(
+                name="gemini",
+                type="gemini",
+                api_keys=gemini_keys,
+                model="gemini-3.5-flash-lite",
+                priority=0,
+                rpd_reset="pacific_midnight",
+            )
+        )
+    openai_keys = keys_for_provider("openai") or keys_for_provider("openai_compatible")
+    if openai_keys:
+        providers.append(
+            ProviderConfig(
+                name="openai_compatible",
+                type="openai_compatible",
+                api_keys=openai_keys,
+                model="gpt-4o-mini",
+                priority=1,
+                base_url="https://api.openai.com/v1",
+            )
+        )
+    groq_keys = keys_for_provider("groq")
+    if groq_keys:
+        providers.append(
+            ProviderConfig(
+                name="groq",
+                type="openai_compatible",
+                api_keys=groq_keys,
+                model="llama-3.3-70b-versatile",
+                priority=2,
+                base_url="https://api.groq.com/openai/v1",
+            )
+        )
+    return providers
+
+
 def _parse_search(raw: Any, env: dict[str, str]) -> SearchConfig:
     data = raw or {}
     if not isinstance(data, dict):
@@ -293,7 +358,13 @@ def _parse_search(raw: Any, env: dict[str, str]) -> SearchConfig:
                 f"Unknown search adapter {name!r}; expected one of "
                 f"{sorted(_VALID_SEARCH_ADAPTERS)}"
             )
-    key = str(data.get("context_dev_api_key") or env.get("CONTEXT_DEV_API_KEY") or "").strip()
+    stored_context = ""
+    stored = load_keystore().get("context_dev") or []
+    if stored:
+        stored_context = stored[0]
+    key = str(
+        data.get("context_dev_api_key") or env.get("CONTEXT_DEV_API_KEY") or stored_context or ""
+    ).strip()
     try:
         return SearchConfig(
             adapters=adapters or list(DEFAULT_SEARCH_ADAPTERS),

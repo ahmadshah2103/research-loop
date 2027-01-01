@@ -1,4 +1,4 @@
-"""Command-line interface: init, run, status, digest."""
+"""Command-line interface: init, run, status, digest, serve."""
 
 from __future__ import annotations
 
@@ -11,15 +11,22 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from research_loop.api.projects import ProjectCatalog, default_projects_dir
+from research_loop.api.server import serve_api
 from research_loop.config import ConfigError, load_config
 from research_loop.config.models import LIVING_FILES, AppConfig, SearchConfig
+from research_loop.config.secrets import redact_secrets
 from research_loop.dossier import generate_dossier
+from research_loop.escalations import EscalationQueue
 from research_loop.loop.engine import CognitiveLoop
+from research_loop.mcp.server import serve_mcp
 from research_loop.router.errors import RouterStoppedError
 from research_loop.router.router import KeyPoolRouter
 from research_loop.search.router import SearchRouter, build_search_router
+from research_loop.security import SecurityError
 from research_loop.state.atomic import atomic_write_text
 from research_loop.state.store import StateStore
+from research_loop.state.telemetry import TelemetryStore
 
 # Tests may inject a CognitiveLoop factory so `run` never needs live keys or network.
 LOOP_FACTORY: Callable[..., CognitiveLoop] | None = None
@@ -95,10 +102,16 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_status(args)
         if args.command == "digest":
             return cmd_digest(args)
+        if args.command == "serve":
+            return cmd_serve(args)
+        if args.command == "mcp":
+            return cmd_mcp(args)
+        if args.command == "escalations":
+            return cmd_escalations(args)
         parser.print_help()
         return 2
-    except (ConfigError, FileNotFoundError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except (ConfigError, FileNotFoundError, ValueError, SecurityError) as exc:
+        print(f"error: {redact_secrets(str(exc))}", file=sys.stderr)
         return 1
 
 
@@ -138,6 +151,17 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"cycle: {checkpoint.cycle_number}")
     print(f"stage: {checkpoint.current_stage}")
     print(f"dry_cycles: {checkpoint.dry_cycles}")
+    telemetry = TelemetryStore(workspace).load()
+    print(f"status: {telemetry.status}")
+    print(f"elapsed_seconds: {telemetry.live_elapsed_seconds()}")
+    print(f"tokens_burned: {telemetry.tokens_burned}")
+    print(f"error_rate: {telemetry.error_rate}")
+    if telemetry.last_error:
+        print(f"last_error: {telemetry.last_error}")
+    if telemetry.blockers:
+        print("blockers:")
+        for item in telemetry.blockers:
+            print(f"  - {item}")
     print(f"active_tension: {checkpoint.active_tension_id or 'none'}")
     print("living_state:")
     for name, cap in store.caps.items():
@@ -200,6 +224,7 @@ def cmd_run(
                 persist_path=persist_path,
             )
             search = build_search_router(config.search)
+            telemetry = TelemetryStore(workspace, secrets=config.all_secrets())
             loop = CognitiveLoop(
                 store,
                 router,
@@ -208,6 +233,8 @@ def cmd_run(
                 fetch_top_pages=config.search.fetch_top_pages,
                 persist_router=(router.save_state if persist_path is not None else None),
                 stop_event=stop_event,
+                telemetry=telemetry,
+                secrets=config.all_secrets(),
             )
         if args.daemon:
             try:
@@ -238,6 +265,67 @@ def cmd_run(
                 except Exception:
                     pass
             router.close()
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    return serve_mcp(projects_dir=args.projects_dir, daemon_url=args.daemon_url)
+
+
+def cmd_escalations(args: argparse.Namespace) -> int:
+    projects_dir = Path(args.projects_dir) if args.projects_dir else default_projects_dir()
+    queue = EscalationQueue(projects_dir=projects_dir)
+    catalog = ProjectCatalog(projects_dir)
+    if args.resolve:
+        if not args.decision:
+            raise ValueError("resolving an escalation requires --decision approve|deny")
+        resolved = queue.resolve(args.resolve, args.decision)
+        if resolved.get("decision") == "approve":
+            action = str(resolved.get("action") or "")
+            project_id = resolved.get("project_id")
+            if action == "delete_project" and project_id:
+                catalog.delete_project(str(project_id))
+            elif action in {"reset_state", "wipe_state"} and project_id:
+                catalog.reset_state(str(project_id))
+        print(json_dumps(resolved))
+        return 0
+    rows = queue.list(status=args.status)
+    if not rows:
+        print("No escalations.")
+        return 0
+    for row in rows:
+        print(
+            f"{row.get('id')}  {row.get('status')}  {row.get('action')}  "
+            f"project={row.get('project_id') or '-'}  {row.get('reason')}"
+        )
+    return 0
+
+
+def json_dumps(payload: dict) -> str:
+    import json
+
+    return json.dumps(payload, indent=2, sort_keys=True)
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    stop_event = threading.Event()
+    _install_signal_handlers(stop_event)
+    print(
+        f"Serving research-loop API on http://{args.host}:{args.port} "
+        f"(projects: {args.projects_dir or 'default'})"
+    )
+    try:
+        serve_api(
+            host=args.host,
+            port=args.port,
+            projects_dir=args.projects_dir,
+            allow_non_loopback=args.allow_non_loopback,
+            loop_factory=LOOP_FACTORY,
+            stop_event=stop_event,
+        )
+    except KeyboardInterrupt:
+        stop_event.set()
+    print("Stopped API server cleanly.")
+    return 0
 
 
 def _load_run_config(workspace: Path, config_path: str | None) -> AppConfig:
@@ -287,6 +375,26 @@ def _build_parser() -> argparse.ArgumentParser:
     digest = sub.add_parser("digest", help="Generate an auditable dossier.md")
     digest.add_argument("workspace")
     digest.add_argument("--output", default=None)
+
+    serve = sub.add_parser("serve", help="Run the localhost control and telemetry API")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--projects-dir", default=None)
+    serve.add_argument(
+        "--allow-non-loopback",
+        action="store_true",
+        help="Permit binding to a non-loopback address (off by default)",
+    )
+
+    mcp = sub.add_parser("mcp", help="Run the stdio MCP server for local agents")
+    mcp.add_argument("--projects-dir", default=None)
+    mcp.add_argument("--daemon-url", default="http://127.0.0.1:8765")
+
+    escalations = sub.add_parser("escalations", help="List or resolve human-approval escalations")
+    escalations.add_argument("--projects-dir", default=None)
+    escalations.add_argument("--status", default=None)
+    escalations.add_argument("--resolve", default=None, help="Escalation id to resolve")
+    escalations.add_argument("--decision", choices=("approve", "deny"), default=None)
     return parser
 
 

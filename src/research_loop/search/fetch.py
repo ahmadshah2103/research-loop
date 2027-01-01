@@ -9,7 +9,8 @@ from urllib.parse import urlparse
 
 import httpx
 
-from research_loop.search.urls import canonicalize_url, require_http_url
+from research_loop.search.errors import InvalidSearchURL, UnsafeFetchURL
+from research_loop.search.urls import canonicalize_url, require_safe_http_url
 
 _SKIP_TAGS = {"script", "style", "noscript", "svg", "iframe"}
 _TEXT_PREFIXES = (
@@ -53,7 +54,10 @@ class UrlFetcher:
             self._client.close()
 
     def fetch(self, url: str) -> FetchedPage | None:
-        target = require_http_url(url)
+        try:
+            target = require_safe_http_url(url)
+        except (UnsafeFetchURL, InvalidSearchURL, ValueError):
+            return None
         html_url = arxiv_html_url(target)
         if html_url:
             page = self._fetch_once(html_url)
@@ -62,7 +66,10 @@ class UrlFetcher:
         return self._fetch_once(target)
 
     def _fetch_once(self, url: str) -> FetchedPage | None:
-        target = require_http_url(url)
+        try:
+            target = require_safe_http_url(url)
+        except (UnsafeFetchURL, InvalidSearchURL, ValueError):
+            return None
         client = self._ensure_client()
         status_code = 0
         content_type = ""
@@ -110,6 +117,10 @@ class UrlFetcher:
             text = html_to_text(text)
         text = " ".join(text.split())
         if not text:
+            return None
+        try:
+            final_url = require_safe_http_url(final_url)
+        except (UnsafeFetchURL, InvalidSearchURL, ValueError):
             return None
         if urlparse(final_url).scheme not in {"http", "https"}:
             final_url = target
