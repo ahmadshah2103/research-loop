@@ -10,11 +10,14 @@ from typing import Any
 import yaml
 
 from research_loop.config.models import (
+    DEFAULT_SEARCH_ADAPTERS,
     AppConfig,
+    LoopConfig,
     ProviderConfig,
     ProviderType,
     RouterConfig,
     RpdReset,
+    SearchConfig,
     StateConfig,
     parse_caps,
 )
@@ -23,6 +26,7 @@ from research_loop.config.secrets import redact_secrets
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _VALID_TYPES = {"gemini", "openai_compatible"}
 _VALID_RPD_RESET = {"utc_midnight", "pacific_midnight", "rolling_24h"}
+_VALID_SEARCH_ADAPTERS = {"context_dev", "arxiv", "open_web"}
 
 
 class ConfigError(ValueError):
@@ -241,10 +245,78 @@ def load_config(
     )
     state = StateConfig(workspace_dir=workspace, caps=parse_caps(state_raw.get("caps")))
 
-    config = AppConfig(providers=providers, router=router, state=state)
+    search = _parse_search(raw.get("search"), env)
+    loop = _parse_loop(raw.get("loop"))
+
+    config = AppConfig(
+        providers=providers, router=router, state=state, search=search, loop=loop
+    )
     # Touch repr so a buggy mask would fail closed in debug paths.
     _ = redact_secrets(repr(config), config.all_secrets())
     return config
+
+
+def _parse_search(raw: Any, env: dict[str, str]) -> SearchConfig:
+    data = raw or {}
+    if not isinstance(data, dict):
+        raise ConfigError("search must be a mapping")
+    adapters_raw = data.get("adapters")
+    if adapters_raw is None:
+        adapters = list(DEFAULT_SEARCH_ADAPTERS)
+    elif isinstance(adapters_raw, str):
+        adapters = [part.strip() for part in adapters_raw.split(",") if part.strip()]
+    elif isinstance(adapters_raw, list):
+        adapters = [str(item).strip() for item in adapters_raw if str(item).strip()]
+    else:
+        raise ConfigError("search.adapters must be a list of adapter names")
+    for name in adapters:
+        if name not in _VALID_SEARCH_ADAPTERS:
+            raise ConfigError(
+                f"Unknown search adapter {name!r}; expected one of "
+                f"{sorted(_VALID_SEARCH_ADAPTERS)}"
+            )
+    key = str(data.get("context_dev_api_key") or env.get("CONTEXT_DEV_API_KEY") or "").strip()
+    try:
+        return SearchConfig(
+            adapters=adapters or list(DEFAULT_SEARCH_ADAPTERS),
+            max_queries_per_cycle=int(data.get("max_queries_per_cycle", 3)),
+            max_results_per_query=int(data.get("max_results_per_query", 5)),
+            fetch_top_pages=int(data.get("fetch_top_pages", 2)),
+            timeout_seconds=float(data.get("timeout_seconds", 20)),
+            max_fetch_bytes=int(data.get("max_fetch_bytes", 500_000)),
+            arxiv_min_interval_seconds=float(data.get("arxiv_min_interval_seconds", 3.0)),
+            context_dev_api_key=key,
+            context_dev_base_url=str(
+                data.get("context_dev_base_url") or "https://api.context.dev/v1"
+            ),
+            user_agent=str(
+                data.get("user_agent")
+                or "research-loop/0.2 (autonomous research; polite crawler)"
+            ),
+            max_retry_wait_seconds=float(data.get("max_retry_wait_seconds", 5.0)),
+        )
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+
+
+def _parse_loop(raw: Any) -> LoopConfig:
+    data = raw or {}
+    if not isinstance(data, dict):
+        raise ConfigError("loop must be a mapping")
+    persist = data.get("persist_router_state", True)
+    if isinstance(persist, str):
+        persist = persist.strip().lower() in {"1", "true", "yes", "on"}
+    try:
+        return LoopConfig(
+            dry_cycle_threshold=int(data.get("dry_cycle_threshold", 3)),
+            max_json_retries=int(data.get("max_json_retries", 2)),
+            explore_queries=int(data.get("explore_queries", 2)),
+            falsify_queries=int(data.get("falsify_queries", 1)),
+            persist_router_state=bool(persist),
+            daemon_idle_seconds=float(data.get("daemon_idle_seconds", 1.0)),
+        )
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _resolve_path(path: str | Path | None, env: dict[str, str]) -> Path | None:

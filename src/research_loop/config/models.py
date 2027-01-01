@@ -65,6 +65,9 @@ class RouterConfig:
     max_wait_seconds: float | None = None
 
 
+DEFAULT_SEARCH_ADAPTERS = ("context_dev", "arxiv", "open_web")
+
+
 @dataclass
 class StateConfig:
     workspace_dir: str = "./workspace"
@@ -78,21 +81,78 @@ class StateConfig:
 
 
 @dataclass
+class SearchConfig:
+    adapters: list[str] = field(default_factory=lambda: list(DEFAULT_SEARCH_ADAPTERS))
+    max_queries_per_cycle: int = 3
+    max_results_per_query: int = 5
+    fetch_top_pages: int = 2
+    timeout_seconds: float = 20.0
+    max_fetch_bytes: int = 500_000
+    arxiv_min_interval_seconds: float = 3.0
+    context_dev_api_key: str = ""
+    context_dev_base_url: str = "https://api.context.dev/v1"
+    user_agent: str = "research-loop/0.2 (autonomous research; polite crawler)"
+    max_retry_wait_seconds: float = 5.0
+
+    def __post_init__(self) -> None:
+        if self.max_queries_per_cycle < 1:
+            raise ValueError("max_queries_per_cycle must be >= 1")
+        if self.max_results_per_query < 1:
+            raise ValueError("max_results_per_query must be >= 1")
+        if self.fetch_top_pages < 0:
+            raise ValueError("fetch_top_pages must be >= 0")
+        if self.max_fetch_bytes < 1:
+            raise ValueError("max_fetch_bytes must be >= 1")
+
+    def __repr__(self) -> str:
+        return (
+            f"SearchConfig(adapters={self.adapters!r}, "
+            f"max_queries_per_cycle={self.max_queries_per_cycle!r}, "
+            f"max_results_per_query={self.max_results_per_query!r}, "
+            f"context_dev_api_key={mask_secret(self.context_dev_api_key)!r})"
+        )
+
+
+@dataclass
+class LoopConfig:
+    dry_cycle_threshold: int = 3
+    max_json_retries: int = 2
+    explore_queries: int = 2
+    falsify_queries: int = 1
+    persist_router_state: bool = True
+    daemon_idle_seconds: float = 1.0
+
+    def __post_init__(self) -> None:
+        if self.dry_cycle_threshold < 1:
+            raise ValueError("dry_cycle_threshold must be >= 1")
+        if self.max_json_retries < 0:
+            raise ValueError("max_json_retries must be >= 0")
+        if self.explore_queries < 0:
+            raise ValueError("explore_queries must be >= 0")
+        if self.falsify_queries < 0:
+            raise ValueError("falsify_queries must be >= 0")
+
+
+@dataclass
 class AppConfig:
     providers: list[ProviderConfig] = field(default_factory=list)
     router: RouterConfig = field(default_factory=RouterConfig)
     state: StateConfig = field(default_factory=StateConfig)
+    search: SearchConfig = field(default_factory=SearchConfig)
+    loop: LoopConfig = field(default_factory=LoopConfig)
 
     def __repr__(self) -> str:
         return (
             f"AppConfig(providers={self.providers!r}, router={self.router!r}, "
-            f"state={self.state!r})"
+            f"state={self.state!r}, search={self.search!r}, loop={self.loop!r})"
         )
 
     def all_secrets(self) -> list[str]:
         secrets: list[str] = []
         for provider in self.providers:
             secrets.extend(k for k in provider.api_keys if k)
+        if self.search.context_dev_api_key:
+            secrets.append(self.search.context_dev_api_key)
         return secrets
 
     def sorted_providers(self) -> list[ProviderConfig]:

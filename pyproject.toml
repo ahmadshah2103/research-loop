@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "research-loop"
-version = "0.1.0"
+version = "0.2.0"
 description = "24/7 autonomous research engine with multi-key API rotation and surprise-driven discovery"
 readme = "README.md"
 license = { text = "MIT" }
@@ -20,6 +20,9 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.6",
 ]
+
+[project.scripts]
+research-loop = "research_loop.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/ahmadshah2103/research-loop"
