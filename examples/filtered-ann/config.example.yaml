@@ -1,0 +1,52 @@
+# Example workspace config for the Filtered ANN benchmark.
+# Copy next to the workspace or pass with `--config`.
+# Keys still come from the environment: GEMINI_API_KEYS, CONTEXT_DEV_API_KEY, ...
+
+providers:
+  - name: gemini
+    type: gemini
+    priority: 0
+    model: gemini-2.5-flash
+    api_keys:
+      - ${GEMINI_API_KEYS}
+    rpm: 15
+    rpd: 1500
+    rpd_reset: pacific_midnight
+    timeout_seconds: 60
+
+search:
+  adapters: [context_dev, arxiv, open_web]
+  max_queries_per_cycle: 3
+  max_results_per_query: 5
+  fetch_top_pages: 2
+  timeout_seconds: 20
+  max_fetch_bytes: 500000
+  arxiv_min_interval_seconds: 3.0
+  max_retry_wait_seconds: 5.0
+
+loop:
+  dry_cycle_threshold: 3
+  max_json_retries: 2
+  explore_queries: 2
+  falsify_queries: 1
+  persist_router_state: true
+  daemon_idle_seconds: 1.0
+  temperatures:
+    target: 0.3
+    explore: 0.7
+    falsify: 0.1
+    compress: 0.2
+    repair: 0.0
+
+state:
+  workspace_dir: ./workspace
+  caps:
+    beliefs: { max_items: 20, max_bytes: 6144 }
+    tensions: { max_items: 16, max_bytes: 5120 }
+    analogies: { max_items: 16, max_bytes: 4096 }
+    dead_ends: { max_items: 16, max_bytes: 5120 }
+    discoveries: { max_items: 20, max_bytes: 6144 }
+
+router:
+  default_cooldown_seconds: 60
+  transient_cooldown_seconds: 5

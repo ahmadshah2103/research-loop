@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS launchd template for a 24/7 research-loop daemon.
+
+  1. Replace every REPLACE_WITH_* placeholder.
+  2. Copy to ~/Library/LaunchAgents/com.research-loop.daemon.plist
+  3. Load:   launchctl load ~/Library/LaunchAgents/com.research-loop.daemon.plist
+  4. Unload: launchctl unload ~/Library/LaunchAgents/com.research-loop.daemon.plist
+  5. Logs:   REPLACE_WITH_LOG_DIR/research-loop.stdout.log
+             REPLACE_WITH_LOG_DIR/research-loop.stderr.log
+
+  Initialize the workspace once before the first load:
+    REPLACE_WITH_RESEARCH_LOOP_BIN init REPLACE_WITH_WORKSPACE \
+      --topic "Filtered ANN Search" \
+      --brief REPLACE_WITH_REPO/examples/filtered-ann/brief.md
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.research-loop.daemon</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>REPLACE_WITH_RESEARCH_LOOP_BIN</string>
+        <string>run</string>
+        <string>REPLACE_WITH_WORKSPACE</string>
+        <string>--daemon</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>REPLACE_WITH_WORKSPACE</string>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>REPLACE_WITH_VENV_BIN:/usr/bin:/bin</string>
+        <key>GEMINI_API_KEYS</key>
+        <string>REPLACE_WITH_GEMINI_API_KEYS</string>
+        <key>CONTEXT_DEV_API_KEY</key>
+        <string>REPLACE_WITH_CONTEXT_DEV_API_KEY_OR_EMPTY</string>
+        <key>OPENAI_API_KEYS</key>
+        <string>REPLACE_WITH_OPENAI_API_KEYS_OR_EMPTY</string>
+        <key>RESEARCH_LOOP_CONFIG</key>
+        <string>REPLACE_WITH_WORKSPACE/config.yaml</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>REPLACE_WITH_LOG_DIR/research-loop.stdout.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>REPLACE_WITH_LOG_DIR/research-loop.stderr.log</string>
+</dict>
+</plist>

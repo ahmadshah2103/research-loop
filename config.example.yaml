@@ -4,8 +4,8 @@ providers:
     priority: 0
     model: gemini-2.5-flash
     api_keys:
-      - ${GEMINI_API_KEY_1}
-      - ${GEMINI_API_KEY_2}
+      # Comma-separated GEMINI_API_KEYS is split automatically.
+      - ${GEMINI_API_KEYS}
     rpm: 15
     rpd: 1500
     rpd_reset: pacific_midnight
@@ -16,8 +16,7 @@ providers:
     priority: 1
     base_url: https://api.groq.com/openai/v1
     model: llama-3.3-70b-versatile
-    api_keys:
-      - ${GROQ_API_KEY}
+    api_keys: []  # set GROQ_API_KEY in the environment or paste a key here
     extra_headers: {}
     rpm: 30
     rpd: 1000

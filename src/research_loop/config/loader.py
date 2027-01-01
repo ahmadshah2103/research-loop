@@ -168,6 +168,7 @@ def _merge_env_keys(providers: list[ProviderConfig], environ: dict[str, str]) ->
     openai_keys = _split_keys(
         environ.get("OPENAI_API_KEYS") or environ.get("OPENAI_COMPAT_API_KEYS")
     )
+    groq_keys = _split_keys(environ.get("GROQ_API_KEY") or environ.get("GROQ_API_KEYS"))
     for provider in providers:
         if provider.type == "gemini":
             if gemini_keys and not provider.api_keys:
@@ -189,6 +190,10 @@ def _merge_env_keys(providers: list[ProviderConfig], environ: dict[str, str]) ->
                 provider.base_url = environ["OPENAI_BASE_URL"]
             if not provider.model and environ.get("OPENAI_MODEL"):
                 provider.model = environ["OPENAI_MODEL"]
+            if groq_keys and provider.name == "groq":
+                for key in groq_keys:
+                    if key not in provider.api_keys:
+                        provider.api_keys.append(key)
 
 
 def load_config(
@@ -291,7 +296,7 @@ def _parse_search(raw: Any, env: dict[str, str]) -> SearchConfig:
             ),
             user_agent=str(
                 data.get("user_agent")
-                or "research-loop/0.2 (autonomous research; polite crawler)"
+                or "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)"
             ),
             max_retry_wait_seconds=float(data.get("max_retry_wait_seconds", 5.0)),
         )

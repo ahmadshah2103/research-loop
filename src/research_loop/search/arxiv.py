@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
@@ -16,6 +17,27 @@ from research_loop.search.urls import is_http_url
 
 ATOM_NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
 DEFAULT_BASE_URL = "https://export.arxiv.org/api/query"
+DEFAULT_USER_AGENT = "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)"
+_FIELD_PREFIX_RE = re.compile(r"\b(?:ti|au|abs|co|jr|cat|rn|all|id):", re.IGNORECASE)
+_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_\-]*")
+_STOPWORDS = {
+    "a",
+    "an",
+    "the",
+    "and",
+    "or",
+    "of",
+    "in",
+    "on",
+    "for",
+    "to",
+    "with",
+    "from",
+    "by",
+    "as",
+    "at",
+    "vs",
+}
 
 ClockFn = Callable[[], float]
 SleepFn = Callable[[float], None]
@@ -32,7 +54,7 @@ class ArxivAdapter:
         base_url: str = DEFAULT_BASE_URL,
         timeout_seconds: float = 20.0,
         min_interval_seconds: float = 3.0,
-        user_agent: str = "research-loop/0.2",
+        user_agent: str = DEFAULT_USER_AGENT,
         client: httpx.Client | None = None,
         clock_fn: ClockFn | None = None,
         sleep_fn: SleepFn | None = None,
@@ -55,9 +77,27 @@ class ArxivAdapter:
         text = (query or "").strip()
         if not text:
             return []
-        self._pace()
+        # arXiv treats unquoted spaces after `all:` as OR. AND the tokens, then
+        # relax if a long conjunction returns an empty feed.
+        last_error: Exception | None = None
+        for search_query in arxiv_query_plan(text):
+            self._pace()
+            try:
+                results = self._request(search_query, limit=limit)
+            except (SearchError, SearchRateLimitError) as exc:
+                last_error = exc
+                if isinstance(exc, SearchRateLimitError):
+                    raise
+                continue
+            if results:
+                return results
+        if last_error is not None:
+            raise last_error
+        return []
+
+    def _request(self, search_query: str, *, limit: int) -> list[SearchResult]:
         params = {
-            "search_query": f"all:{text}",
+            "search_query": search_query,
             "start": "0",
             "max_results": str(max(1, min(limit, 20))),
         }
@@ -91,6 +131,40 @@ class ArxivAdapter:
             self._client = httpx.Client()
             self._owns_client = True
         return self._client
+
+
+def arxiv_query_plan(text: str) -> list[str]:
+    """Build arXiv `search_query` values from a free-text keyword query.
+
+    Unquoted multi-word `all:` queries are parsed as OR by the public API, which
+    returns off-topic hits (for example "activity cliffs" for a selectivity-cliff
+    query). Prefer an AND of distinctive tokens, then relax if needed.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    if _FIELD_PREFIX_RE.search(raw):
+        return [raw]
+    tokens = [tok for tok in _TOKEN_RE.findall(raw) if tok.lower() not in _STOPWORDS]
+    if not tokens:
+        escaped = raw.replace('"', "")
+        return [f'all:"{escaped}"'] if escaped else []
+    plans: list[str] = []
+    for width in (min(4, len(tokens)), min(2, len(tokens)), 1):
+        clause = _and_all(tokens[:width])
+        if clause not in plans:
+            plans.append(clause)
+    return plans
+
+
+def build_arxiv_search_query(text: str) -> str:
+    """Return the primary arXiv `search_query` for *text*."""
+    plan = arxiv_query_plan(text)
+    return plan[0] if plan else ""
+
+
+def _and_all(tokens: list[str]) -> str:
+    return " AND ".join(f"all:{token}" for token in tokens)
 
 
 def parse_arxiv_atom(xml_text: str, *, limit: int = 5) -> list[SearchResult]:
