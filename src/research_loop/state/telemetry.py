@@ -254,6 +254,35 @@ class TelemetryStore:
             telemetry.last_error = redact_secrets(str(error), self.secrets)[:1000]
             return self._save_unlocked(telemetry)
 
+    def record_provider_attempt(
+        self,
+        *,
+        error: str | None = None,
+        failed: bool = False,
+        blocker: str | None = None,
+    ) -> Telemetry:
+        """Record a router attempt, retry, cooldown, or provider error in real time."""
+        with self._lock:
+            telemetry = self._load_unlocked()
+            telemetry.total_requests += 1
+            if failed or error:
+                telemetry.failed_requests += 1
+            if error:
+                telemetry.last_error = redact_secrets(str(error), self.secrets)[:1000]
+            if blocker:
+                self._add_blocker(telemetry, blocker)
+            return self._save_unlocked(telemetry)
+
+    def record_provider_cooldown(self, message: str) -> Telemetry:
+        """Surface an active provider cooldown or refill wait as a blocker."""
+        with self._lock:
+            telemetry = self._load_unlocked()
+            text = redact_secrets(str(message).strip(), self.secrets)
+            if text:
+                telemetry.last_error = text[:1000]
+                self._add_blocker(telemetry, text)
+            return self._save_unlocked(telemetry)
+
     def record_search_block(self, cycle: int, block: dict[str, Any]) -> Telemetry:
         query = str(block.get("query") or "").strip()
         timestamp = _now_iso()

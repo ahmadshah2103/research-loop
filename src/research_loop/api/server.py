@@ -10,7 +10,12 @@ from typing import Any
 from urllib.parse import unquote, urlparse
 
 from research_loop import __version__
-from research_loop.api.cors import cors_headers, cors_origin_allowed
+from research_loop.api.cors import (
+    MUTATING_METHODS,
+    cors_headers,
+    cors_origin_allowed,
+    mutating_request_allowed,
+)
 from research_loop.api.projects import ProjectCatalog
 from research_loop.api.workers import LoopFactory, WorkerManager
 from research_loop.config.keystore import public_key_status, save_provider_keys
@@ -59,8 +64,17 @@ class ResearchLoopAPIHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         self._dispatch("POST")
 
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._dispatch("DELETE")
+
     def _dispatch(self, method: str) -> None:
         try:
+            if method in MUTATING_METHODS and not mutating_request_allowed(
+                host=self.headers.get("Host"),
+                origin=self.headers.get("Origin"),
+            ):
+                self._json(403, {"error": "mutating requests require a loopback Host and allowed Origin"})
+                return
             path = urlparse(self.path).path
             if path != "/" and path.endswith("/"):
                 path = path.rstrip("/")

@@ -10,7 +10,7 @@ from research_loop.loop.grounding import filter_url_list, strip_ungrounded_urls
 from research_loop.loop.jsonutil import JSONParseError
 from research_loop.loop.queries import extract_keyword_query
 from research_loop.loop.schemas import FalsifyOutput, TargetOutput
-from research_loop.search.urls import extract_http_urls, is_http_url
+from research_loop.search.urls import canonicalize_url, extract_http_urls, is_http_url
 
 PRIOR_ART_CLASSES = ("already_exists", "incremental_variant", "genuinely_open_gap")
 
@@ -219,15 +219,13 @@ def should_run_prior_art(
 
 
 def proposed_mechanism(target: TargetOutput, falsify: FalsifyOutput) -> str:
-    parts: list[str] = []
-    if falsify.repaired_mechanism:
-        parts.append(falsify.repaired_mechanism.strip())
-    if falsify.narrowed_statement:
-        parts.append(falsify.narrowed_statement.strip())
-    if target.statement:
-        parts.append(target.statement.strip())
-    text = " ".join(part for part in parts if part)
-    return text or target.falsifiable_prediction or "proposed mechanism"
+    if (falsify.repaired_mechanism or "").strip():
+        return falsify.repaired_mechanism.strip()
+    if (falsify.narrowed_statement or "").strip():
+        return falsify.narrowed_statement.strip()
+    if (target.statement or "").strip():
+        return target.statement.strip()
+    return target.falsifiable_prediction or "proposed mechanism"
 
 
 def generate_prior_art_queries(mechanism: str, *, limit: int = 2) -> list[str]:
@@ -255,7 +253,7 @@ def generate_prior_art_queries(mechanism: str, *, limit: int = 2) -> list[str]:
 
     queries: list[str] = []
     if synonym_bits:
-        synonym_query = _clip_query(" ".join(synonym_bits[:3]))
+        synonym_query = _join_prior_art_query(synonym_bits[0], core)
         if synonym_query:
             queries.append(synonym_query)
     if core:
@@ -320,23 +318,47 @@ def collect_same_cycle_evidence(
 ) -> list[dict[str, Any]]:
     """Flatten papers and pages already retrieved earlier in the current cycle."""
     evidence: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    index: dict[str, int] = {}
+
+    def _canonical(url: str) -> str:
+        try:
+            return canonicalize_url(url)
+        except Exception:
+            return url
+
+    def _richness(row: dict[str, Any]) -> int:
+        return (2 * len(str(row.get("text") or ""))) + len(str(row.get("snippet") or ""))
 
     def _add(item: dict[str, Any], *, query: str = "") -> None:
         url = str(item.get("url") or "").strip()
-        if not url or url in seen:
+        if not url:
             return
-        seen.add(url)
-        evidence.append(
-            {
-                "query": query,
-                "title": str(item.get("title") or ""),
-                "url": url,
-                "snippet": str(item.get("snippet") or item.get("text") or "")[:2000],
-                "text": str(item.get("text") or "")[:4000],
-                "source": str(item.get("source") or "same_cycle"),
-            }
-        )
+        key = _canonical(url)
+        row = {
+            "query": query,
+            "title": str(item.get("title") or ""),
+            "url": url,
+            "snippet": str(item.get("snippet") or item.get("text") or "")[:2000],
+            "text": str(item.get("text") or ""),
+            "source": str(item.get("source") or "same_cycle"),
+        }
+        if key in index:
+            existing = evidence[index[key]]
+            if _richness(row) > _richness(existing):
+                upgraded = dict(existing)
+                upgraded.update({k: v for k, v in row.items() if v})
+                if not upgraded.get("query"):
+                    upgraded["query"] = existing.get("query") or query
+                if len(str(row.get("text") or "")) > len(str(existing.get("text") or "")):
+                    upgraded["text"] = str(row.get("text") or "")
+                    upgraded["snippet"] = str(
+                        row.get("snippet") or row.get("text") or existing.get("snippet") or ""
+                    )[:2000]
+                    upgraded["source"] = str(row.get("source") or existing.get("source") or "fetched")
+                evidence[index[key]] = upgraded
+            return
+        index[key] = len(evidence)
+        evidence.append(row)
 
     for block in search_results or []:
         if not isinstance(block, dict):
@@ -509,6 +531,14 @@ def _coverage_tokens(text: str) -> set[str]:
             continue
         tokens.add(token)
     return tokens
+
+
+def _join_prior_art_query(primary: str, core: str) -> str:
+    """Join a synonym phrase with leftover core keywords without duplicating tokens."""
+    head = [part for part in (primary or "").split() if part]
+    seen = {part.lower() for part in head}
+    extra = [part for part in (core or "").split() if part and part.lower() not in seen]
+    return _clip_query(" ".join(head + extra))
 
 
 def _clip_query(text: str, *, max_words: int = 8) -> str:

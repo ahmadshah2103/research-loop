@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from research_loop.config.models import LoopConfig
+from research_loop.dossier import generate_dossier
+from research_loop.loop.budget import TokenBudgetExceeded, check_token_budget, estimate_tokens
 from research_loop.loop.compress import (
     CompressResult,
     compress_cycle,
@@ -18,6 +20,7 @@ from research_loop.loop.compress import (
     merge_llm_plan_with_stage_defaults,
     open_tensions,
 )
+from research_loop.loop.excerpt import excerpt_document, excerpt_fetched_pages
 from research_loop.loop.grounding import (
     allowed_urls_for_cycle,
     collect_source_texts,
@@ -105,6 +108,8 @@ class CognitiveLoop:
         self.llm_calls = 0
         self._cycle_dropped: list[str] = []
         self._search_history_index = 0
+        self._cycle_tokens = 0
+        self._run_tokens = 0
 
     def run_cycles(self, n: int) -> list[CompressResult]:
         results: list[CompressResult] = []
@@ -114,6 +119,9 @@ class CognitiveLoop:
             for _ in range(max(0, n)):
                 self._raise_if_stopped()
                 results.append(self.run_cycle())
+        except TokenBudgetExceeded as exc:
+            self.telemetry.mark_stopped(paused=True, blocker=str(exc))
+            return results
         except RouterStoppedError:
             paused = self.store.load_checkpoint().current_stage != "idle"
             self.telemetry.mark_stopped(paused=paused, blocker="stopped by operator")
@@ -131,6 +139,9 @@ class CognitiveLoop:
             while True:
                 self._raise_if_stopped()
                 self.run_cycle()
+        except TokenBudgetExceeded as exc:
+            self.telemetry.mark_stopped(paused=True, blocker=str(exc))
+            return
         except RouterStoppedError:
             paused = self.store.load_checkpoint().current_stage != "idle"
             self.telemetry.mark_stopped(paused=paused, blocker="stopped by operator")
@@ -155,6 +166,8 @@ class CognitiveLoop:
             self.search.begin_cycle(queries_used=0)
             self._cycle_dropped = []
             self._search_history_index = 0
+            self._cycle_tokens = 0
+            self._reset_stage_summaries()
         else:
             used = int(scratch.get("queries_used") or 0)
             self.search.begin_cycle(queries_used=used)
@@ -169,6 +182,7 @@ class CognitiveLoop:
         if checkpoint.current_stage == "target":
             target = self._stage_target(checkpoint)
             scratch["target"] = target.to_dict()
+            self._write_stage_summary("target", target.to_dict())
             self._checkpoint_stage("explore", scratch)
             checkpoint = self.store.load_checkpoint()
         else:
@@ -177,6 +191,7 @@ class CognitiveLoop:
         if checkpoint.current_stage == "explore":
             explore = self._stage_explore(target)
             scratch["explore"] = explore.to_dict()
+            self._write_stage_summary("explore", _explore_summary(explore))
             scratch["queries_used"] = self.search.queries_used
             scratch["search_history"] = list(self.search.history)
             self._checkpoint_stage("falsify", scratch)
@@ -187,6 +202,7 @@ class CognitiveLoop:
         if checkpoint.current_stage == "falsify":
             falsify = self._stage_falsify(target, explore)
             scratch["falsify"] = falsify.to_dict()
+            self._write_stage_summary("falsify", falsify.to_dict())
             scratch["queries_used"] = self.search.queries_used
             scratch["search_history"] = list(self.search.history)
             next_stage = (
@@ -204,6 +220,7 @@ class CognitiveLoop:
         if checkpoint.current_stage == "prior_art":
             prior_art = self._stage_prior_art(target, explore, falsify)
             scratch["prior_art"] = prior_art.to_dict()
+            self._write_stage_summary("prior_art", prior_art.to_dict())
             scratch["queries_used"] = self.search.queries_used
             scratch["prior_art_queries_used"] = self.search.prior_art_queries_used
             scratch["search_history"] = list(self.search.history)
@@ -292,7 +309,9 @@ class CognitiveLoop:
             "target": target.to_dict(),
             "living_state": living_snapshot(self.store),
             "search_results": evidence_pack,
-            "fetched_pages": fetched,
+            "fetched_pages": excerpt_fetched_pages(
+                fetched, max_chars=self.loop_config.max_fetched_page_chars
+            ),
             "query_budget_remaining": self.search.remaining,
             "cognitive_phase": cognitive_phase_for("explore"),
             "instruction": (
@@ -326,7 +345,9 @@ class CognitiveLoop:
         self._flush_search_telemetry()
         user = {
             "target": target.to_dict(),
-            "explore": explore.to_dict(),
+            "explore": _explore_for_prompt(
+                explore, max_chars=self.loop_config.max_fetched_page_chars
+            ),
             "adversarial_search": adversarial_hits,
             "cognitive_phase": cognitive_phase_for("falsify"),
             "instruction": (
@@ -383,7 +404,9 @@ class CognitiveLoop:
             "falsify": falsify.to_dict(),
             "checked_queries": queries,
             "prior_art_hits": evidence_pack,
-            "same_cycle_evidence": same_cycle,
+            "same_cycle_evidence": _excerpt_same_cycle_evidence(
+                same_cycle, max_chars=self.loop_config.max_fetched_page_chars
+            ),
             "cognitive_phase": cognitive_phase_for("prior_art"),
             "instruction": (
                 "Classify the proposed mechanism against BOTH the dedicated prior-art hits "
@@ -496,6 +519,17 @@ class CognitiveLoop:
             checkpoint.active_tension_id = None
         self.store.save_checkpoint(checkpoint)
         self.telemetry.mark_stage(cycle=checkpoint.cycle_number, stage="idle")
+        self._write_stage_summary(
+            "compress",
+            {
+                "belief_shift": result.belief_shift,
+                "tension_resolved": result.tension_resolved,
+                "dry_cycles": result.dry_cycles,
+                "experiment_proposals": list(result.experiment_proposals),
+                "prior_art": result.prior_art,
+            },
+        )
+        generate_dossier(self.store, output=self.store.workspace / "dossier.md")
         write_cycle_snapshot(self.store.workspace, checkpoint.cycle_number)
         if self.persist_router is not None:
             self.persist_router()
@@ -539,6 +573,12 @@ class CognitiveLoop:
                 if attempt == 0
                 else self.loop_config.temperature_for("repair")
             )
+            check_token_budget(
+                cycle_used=self._cycle_tokens,
+                run_used=self._run_tokens,
+                max_tokens_per_cycle=self.loop_config.max_tokens_per_cycle,
+                max_tokens_per_run=self.loop_config.max_tokens_per_run,
+            )
             try:
                 response = self.llm.complete(
                     LLMRequest(
@@ -552,6 +592,12 @@ class CognitiveLoop:
                 self.telemetry.record_llm_failure(str(exc))
                 raise
             self.telemetry.record_llm_success(response.usage)
+            prompt_tokens, completion_tokens = _usage_or_estimate(
+                response.usage, request_system, request_prompt, response.text
+            )
+            burned = prompt_tokens + completion_tokens
+            self._cycle_tokens += burned
+            self._run_tokens += burned
             self.llm_calls += 1
             raw_text = response.text
             try:
@@ -585,7 +631,9 @@ class CognitiveLoop:
         )
         user = {
             "target": target.to_dict(),
-            "explore": explore.to_dict(),
+            "explore": _explore_for_prompt(
+                explore, max_chars=self.loop_config.max_fetched_page_chars
+            ),
             "falsify": falsify.to_dict(),
             "prior_art": prior_art.to_dict(),
             "living_state": living_snapshot(self.store, full=True),
@@ -640,10 +688,12 @@ class CognitiveLoop:
         for block in evidence_pack:
             for item in block.get("results") or []:
                 url = str(item.get("url") or "")
-                if not url or url in seen:
+                if not url:
                     continue
-                seen.add(url)
                 canon = _canonical_or_raw(url)
+                if canon in seen:
+                    continue
+                seen.add(canon)
                 if canon in already:
                     continue
                 page = self.search.fetch(url)
@@ -730,7 +780,7 @@ class CognitiveLoop:
             FrontierThread(
                 key=_frontier_key(target),
                 label=_frontier_label(target),
-                cycle=checkpoint.cycle_number + 1,
+                cycle=checkpoint.cycle_number,
                 tension_id=target.tension_id,
                 frontier_tag=target.frontier_tag,
             )
@@ -800,6 +850,23 @@ class CognitiveLoop:
         return falsify
 
 
+    def _reset_stage_summaries(self) -> None:
+        stages = self.store.workspace / "stages"
+        if stages.is_dir():
+            for path in stages.glob("*.json"):
+                try:
+                    path.unlink()
+                except OSError:
+                    continue
+        stages.mkdir(parents=True, exist_ok=True)
+
+    def _write_stage_summary(self, stage: str, payload: dict[str, Any]) -> None:
+        stages = self.store.workspace / "stages"
+        stages.mkdir(parents=True, exist_ok=True)
+        path = stages / f"{stage}.json"
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def _read_brief(workspace: Path) -> str:
     path = workspace / "brief.md"
     if not path.is_file():
@@ -830,6 +897,60 @@ def _canonical_or_raw(url: str) -> str:
         return canonicalize_url(url)
     except Exception:
         return url
+
+
+def _usage_or_estimate(
+    usage: dict[str, Any] | None,
+    system: str,
+    prompt: str,
+    completion: str,
+) -> tuple[int, int]:
+    from research_loop.state.telemetry import normalize_usage
+
+    prompt_tokens, completion_tokens = normalize_usage(usage)
+    if prompt_tokens or completion_tokens:
+        return prompt_tokens, completion_tokens
+    return estimate_tokens(system, prompt), estimate_tokens(completion)
+
+
+def _explore_for_prompt(explore: Any, *, max_chars: int) -> dict[str, Any]:
+    payload = explore.to_dict()
+    payload["fetched_pages"] = excerpt_fetched_pages(
+        list(payload.get("fetched_pages") or []), max_chars=max_chars
+    )
+    return payload
+
+
+def _explore_summary(explore: Any) -> dict[str, Any]:
+    payload = explore.to_dict()
+    pages = []
+    for page in payload.get("fetched_pages") or []:
+        if not isinstance(page, dict):
+            continue
+        text = str(page.get("text") or "")
+        pages.append(
+            {
+                "url": page.get("url"),
+                "chars": len(text),
+                "excerpt": excerpt_document(text, max_chars=1200),
+            }
+        )
+    payload["fetched_pages"] = pages
+    return payload
+
+
+def _excerpt_same_cycle_evidence(
+    evidence: list[dict[str, Any]], *, max_chars: int
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in evidence:
+        row = dict(item)
+        if row.get("text"):
+            row["text"] = excerpt_document(str(row.get("text") or ""), max_chars=max_chars)
+        if row.get("snippet"):
+            row["snippet"] = excerpt_document(str(row.get("snippet") or ""), max_chars=min(2000, max_chars))
+        rows.append(row)
+    return rows
 
 
 def _merge_experiment_proposals(prior: object, incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:

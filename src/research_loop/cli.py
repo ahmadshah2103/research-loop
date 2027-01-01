@@ -51,6 +51,7 @@ search:
   max_queries_per_cycle: 3
   max_results_per_query: 8
   fetch_top_pages: 2
+  max_fetched_page_chars: 10000
   timeout_seconds: 20
   max_fetch_bytes: 500000
   arxiv_min_interval_seconds: 3.0
@@ -64,6 +65,9 @@ loop:
   prior_art_enabled: true
   prior_art_queries: 2
   max_consecutive_same_frontier: 2
+  max_fetched_page_chars: 10000
+  max_tokens_per_cycle: 100000
+  max_tokens_per_run: 0
   temperatures:
     target: 0.3
     explore: 0.7
@@ -218,13 +222,15 @@ def cmd_run(
                 stop_event=stop_event,
             )
         else:
+            telemetry = TelemetryStore(workspace, secrets=config.all_secrets())
             router = KeyPoolRouter(
                 config,
                 stop_event=stop_event,
                 persist_path=persist_path,
+                telemetry=telemetry,
             )
             search = build_search_router(config.search)
-            telemetry = TelemetryStore(workspace, secrets=config.all_secrets())
+            config.loop.max_fetched_page_chars = config.search.max_fetched_page_chars
             loop = CognitiveLoop(
                 store,
                 router,
@@ -311,7 +317,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
     _install_signal_handlers(stop_event)
     print(
         f"Serving research-loop API on http://{args.host}:{args.port} "
-        f"(projects: {args.projects_dir or 'default'})"
+        f"(projects: {args.projects_dir or 'default'})",
+        flush=True,
     )
     try:
         serve_api(
@@ -324,7 +331,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         )
     except KeyboardInterrupt:
         stop_event.set()
-    print("Stopped API server cleanly.")
+    print("Stopped API server cleanly.", flush=True)
     return 0
 
 

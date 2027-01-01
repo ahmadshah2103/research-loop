@@ -58,6 +58,7 @@ class KeyPoolRouter:
         persist_path: str | Path | None = None,
         jitter_fn: JitterFn | None = None,
         random_fn: Callable[[], float] | None = None,
+        telemetry: Any | None = None,
     ) -> None:
         self.config = config
         self.clock_fn: ClockFn = clock_fn or time.time
@@ -79,6 +80,7 @@ class KeyPoolRouter:
         self._rr_index: dict[str, int] = {}
         self._clients = clients or {}
         self.persist_path = Path(persist_path) if persist_path is not None else None
+        self.telemetry = telemetry
         self._build_pool(adapters or {})
         if self.persist_path is not None and self.persist_path.is_file():
             self.load_state(self.persist_path)
@@ -115,12 +117,25 @@ class KeyPoolRouter:
                     key.key_id,
                     redact_secrets(str(exc), self._secrets),
                 )
+                self._record_provider_failure(
+                    exc,
+                    blocker=f"auth failure on {key.provider_name} key {key.key_id}",
+                )
                 key.disable()
                 self._retry_key = None
                 self._persist_if_configured()
                 continue
             except RateLimitError as exc:
                 self._apply_rate_limit(key, exc)
+                cooldown = self._cooldown_remaining(key)
+                status = exc.status_code or 429
+                self._record_provider_failure(
+                    exc,
+                    blocker=(
+                        f"HTTP {status} cooldown on {key.provider_name} "
+                        f"({exc.quota_kind}): retry in {cooldown:.0f}s"
+                    ),
+                )
                 self._retry_key = None
                 self._persist_if_configured()
                 logger.info(
@@ -131,9 +146,18 @@ class KeyPoolRouter:
                 )
                 continue
             except TransientError as exc:
+                status = exc.status_code or 503
+                self._record_provider_failure(
+                    exc,
+                    blocker=(
+                        f"HTTP {status} transient error on {key.provider_name}; "
+                        f"retrying or cooling down"
+                    ),
+                )
                 self._handle_transient(key, exc)
                 continue
-            except ProviderError:
+            except ProviderError as exc:
+                self._record_provider_failure(exc, count_request=False)
                 raise
             key.consecutive_transient = 0
             self._retry_key = None
@@ -371,6 +395,9 @@ class KeyPoolRouter:
             )
         if self.on_wait is not None:
             self.on_wait(delay, target)
+        self._record_cooldown(
+            f"provider cooldown: all keys exhausted; waiting {delay:.0f}s until refill"
+        )
         logger.info("All keys exhausted; sleeping %.2fs until refill at %.3f", delay, target)
         self._sleep(delay)
 
@@ -399,3 +426,47 @@ class KeyPoolRouter:
     def _raise_if_stopped(self) -> None:
         if self.stop_event is not None and self.stop_event.is_set():
             raise RouterStoppedError("Router stopped while waiting for key refill")
+
+    def _cooldown_remaining(self, key: KeyState) -> float:
+        now = self.clock_fn()
+        ready = key.next_eligible_at(now)
+        if ready is None:
+            return 0.0
+        return max(0.0, ready - now)
+
+    def _record_provider_failure(
+        self,
+        exc: Exception,
+        *,
+        blocker: str | None = None,
+        count_request: bool = True,
+    ) -> None:
+        store = self.telemetry
+        if store is None:
+            return
+        message = redact_secrets(str(exc), self._secrets)
+        try:
+            if count_request and hasattr(store, "record_provider_attempt"):
+                store.record_provider_attempt(error=message, failed=True, blocker=blocker)
+            elif hasattr(store, "record_llm_failure") and count_request:
+                store.record_llm_failure(message)
+                if blocker and hasattr(store, "add_blocker"):
+                    store.add_blocker(blocker)
+            elif blocker and hasattr(store, "record_provider_cooldown"):
+                store.record_provider_cooldown(blocker)
+            elif blocker and hasattr(store, "add_blocker"):
+                store.add_blocker(blocker)
+        except Exception:  # noqa: BLE001 — telemetry must never break routing
+            logger.info("Failed to persist provider telemetry for %s", type(exc).__name__)
+
+    def _record_cooldown(self, message: str) -> None:
+        store = self.telemetry
+        if store is None:
+            return
+        try:
+            if hasattr(store, "record_provider_cooldown"):
+                store.record_provider_cooldown(message)
+            elif hasattr(store, "add_blocker"):
+                store.add_blocker(message)
+        except Exception:  # noqa: BLE001
+            logger.info("Failed to persist cooldown telemetry")

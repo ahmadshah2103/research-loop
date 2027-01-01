@@ -29,6 +29,7 @@ You should receive an acknowledgement within a few days. Please give us a reason
 - `SIGINT` / `SIGTERM` request a graceful stop of running loops and the API server.
 - The MCP server exposes only non-destructive tools. Delete, wipe, shell, file overwrite, and API-key access are refused and queued for human approval.
 - Completed cycles are snapshotted under `snapshots/cycle_XXXX/` and are not overwritten.
+- Mutating API requests (`POST`/`PUT`/`PATCH`/`DELETE`) are accepted only when `Host` is `127.0.0.1`, `localhost`, or `::1`. If an `Origin` header is present, it must be `http://localhost:*`, `http://127.0.0.1:*`, `tauri://localhost`, or `https://tauri.localhost`. This blocks cross-site browser CSRF and DNS-rebinding attempts against the local control plane.
 
 ## Out of scope
 

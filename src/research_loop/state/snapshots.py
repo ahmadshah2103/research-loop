@@ -32,6 +32,10 @@ def write_cycle_snapshot(workspace: str | Path, cycle: int) -> Path | None:
             continue
         shutil.copy2(source, target / name)
         copied.append(name)
+    stages = root / "stages"
+    if stages.is_dir():
+        shutil.copytree(stages, target / "stages")
+        copied.append("stages")
     manifest = {
         "cycle": int(cycle),
         "files": copied,
