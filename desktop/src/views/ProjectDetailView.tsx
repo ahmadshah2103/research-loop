@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { KnowledgeEntry, ProjectDetail, SearchHit } from "../api/types";
-import { StatusBadge } from "../components/StatusBadge";
-import { ActionButton, Button } from "../components/spectrum/Button";
+import { StatusDot } from "../components/StatusDot";
+import { Button } from "../components/spectrum/Button";
 import { InlineAlert } from "../components/spectrum/InlineAlert";
 import { Tabs } from "../components/spectrum/Tabs";
 import {
@@ -17,13 +17,14 @@ import { renderSafeMarkdown } from "../lib/knowledge";
 import { hostnameOf, safeHttpUrl } from "../lib/urls";
 
 const TABS = [
+  { id: "overview", label: "Overview & Report" },
   { id: "searches", label: "Searches & Sources" },
   { id: "beliefs", label: "Beliefs" },
   { id: "tensions", label: "Tensions" },
   { id: "analogies", label: "Analogies" },
   { id: "dead_ends", label: "Dead Ends" },
   { id: "discoveries", label: "Discoveries" },
-  { id: "report", label: "Report" },
+  { id: "blockers", label: "Blockers" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -33,7 +34,6 @@ interface Props {
   busyAction: string | null;
   hasLlmKey: boolean;
   preview: boolean;
-  onBack: () => void;
   onStart: () => void;
   onStop: () => void;
   onContinue: () => void;
@@ -44,12 +44,11 @@ export function ProjectDetailView({
   busyAction,
   hasLlmKey,
   preview,
-  onBack,
   onStart,
   onStop,
   onContinue,
 }: Props) {
-  const [tab, setTab] = useState<TabId>("searches");
+  const [tab, setTab] = useState<TabId>("overview");
   const telemetry = project.telemetry;
   const problems = useMemo(() => {
     const items = [...project.blockers];
@@ -61,80 +60,111 @@ export function ProjectDetailView({
 
   const startEnabled = canStart(project.status) && busyAction === null && (hasLlmKey || preview);
   const continueEnabled = canContinue(project.status) && busyAction === null && (hasLlmKey || preview);
-  const accentIsContinue = project.status === "paused";
+  const stopEnabled = canStop(project.status) && busyAction === null;
+  const primaryAction =
+    project.status === "paused" ? "continue" : canStart(project.status) ? "start" : canStop(project.status) ? "stop" : null;
 
   return (
-    <section>
-      <ActionButton className="back" onClick={onBack}>
-        All projects
-      </ActionButton>
-      <div className="detail-head">
-        <div>
-          <h1>{project.name}</h1>
-          <p className="muted">{project.topic}</p>
-          {project.goal ? <p>{project.goal}</p> : null}
-          {project.constraints ? <p className="detail">Constraints: {project.constraints}</p> : null}
+    <section className="canvas-page">
+      <header className="canvas-topbar">
+        <div className="canvas-title">
+          <div className="canvas-title-row">
+            <h1>{project.name}</h1>
+            <StatusDot status={project.status} />
+          </div>
+          {project.topic ? <p className="muted">{project.topic}</p> : null}
         </div>
         <div className="row-actions">
-          <StatusBadge status={project.status} />
-          <Button variant={accentIsContinue ? "secondary" : "accent"} disabled={!startEnabled} onClick={onStart}>
+          <Button variant={primaryAction === "start" ? "primary" : "secondary"} disabled={!startEnabled} onClick={onStart}>
             Start
           </Button>
-          <Button variant="secondary" disabled={!canStop(project.status) || busyAction !== null} onClick={onStop}>
+          <Button variant={primaryAction === "stop" ? "secondary" : "quiet"} disabled={!stopEnabled} onClick={onStop}>
             Stop
           </Button>
           <Button
-            variant={accentIsContinue ? "accent" : "secondary"}
+            variant={primaryAction === "continue" ? "primary" : "secondary"}
             disabled={!continueEnabled}
             onClick={onContinue}
           >
             Continue
           </Button>
         </div>
-      </div>
+      </header>
 
-      <div className="telemetry">
-        <Metric label="Status" value={project.status} />
-        <Metric label="Elapsed" value={formatElapsed(telemetry.elapsed_seconds)} />
-        <Metric label="Tokens" value={formatTokens(telemetry.tokens_burned)} />
-        <Metric
-          label="Prompt / completion"
-          value={`${formatTokens(telemetry.prompt_tokens)} / ${formatTokens(telemetry.completion_tokens)}`}
-        />
-        <Metric label="Error rate" value={formatErrorRate(telemetry.error_rate)} />
-        <Metric label="Cycle / stage" value={`${telemetry.current_cycle} · ${telemetry.current_stage}`} />
+      <div className="telemetry-bar" aria-label="Project telemetry">
+        <TelemetryItem label="Cycles" value={String(telemetry.current_cycle)} />
+        <TelemetryItem label="Stage" value={telemetry.current_stage} />
+        <TelemetryItem label="Elapsed Time" value={formatElapsed(telemetry.elapsed_seconds)} />
+        <TelemetryItem label="Tokens Burned" value={formatTokens(telemetry.tokens_burned)} />
+        <TelemetryItem label="Error Rate" value={formatErrorRate(telemetry.error_rate)} />
+        <TelemetryItem label="Sources" value={String(project.searches.length)} />
       </div>
 
       {problems.length > 0 ? (
-        <InlineAlert variant="negative" heading="Blockers and problems">
-          <ul>
-            {problems.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </InlineAlert>
+        <div className="canvas-alert">
+          <InlineAlert variant="negative" heading="Blocker">
+            {problems[0]}
+            {problems.length > 1 ? ` · ${problems.length - 1} more in Blockers` : ""}
+          </InlineAlert>
+        </div>
       ) : null}
 
-      <Tabs items={[...TABS]} selected={tab} onSelect={setTab} />
+      <div className="canvas-tabs">
+        <Tabs items={[...TABS]} selected={tab} onSelect={setTab} />
+      </div>
 
-      {tab === "searches" ? <SearchesPanel searches={project.searches} /> : null}
-      {tab === "beliefs" ? <KnowledgePanel entries={project.beliefs} empty="No beliefs recorded yet." /> : null}
-      {tab === "tensions" ? <KnowledgePanel entries={project.tensions} empty="No tensions recorded yet." /> : null}
-      {tab === "analogies" ? <KnowledgePanel entries={project.analogies} empty="No analogies recorded yet." /> : null}
-      {tab === "dead_ends" ? <KnowledgePanel entries={project.dead_ends} empty="No dead ends recorded yet." /> : null}
-      {tab === "discoveries" ? (
-        <KnowledgePanel entries={project.discoveries} empty="No discoveries recorded yet." />
-      ) : null}
-      {tab === "report" ? <ReportPanel report={project.report} /> : null}
+      <div className="canvas-body">
+        {tab === "overview" ? <OverviewPanel project={project} /> : null}
+        {tab === "searches" ? <SearchesPanel searches={project.searches} /> : null}
+        {tab === "beliefs" ? <KnowledgePanel entries={project.beliefs} empty="No beliefs recorded yet." /> : null}
+        {tab === "tensions" ? <KnowledgePanel entries={project.tensions} empty="No tensions recorded yet." /> : null}
+        {tab === "analogies" ? <KnowledgePanel entries={project.analogies} empty="No analogies recorded yet." /> : null}
+        {tab === "dead_ends" ? <KnowledgePanel entries={project.dead_ends} empty="No dead ends recorded yet." /> : null}
+        {tab === "discoveries" ? (
+          <KnowledgePanel entries={project.discoveries} empty="No discoveries recorded yet." />
+        ) : null}
+        {tab === "blockers" ? <BlockersPanel problems={problems} /> : null}
+      </div>
     </section>
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function TelemetryItem({ label, value }: { label: string; value: string }) {
   return (
-    <div className="metric">
+    <div className="telemetry-item">
       <span>{label}</span>
-      <strong>{value}</strong>
+      <strong className="mono">{value}</strong>
+    </div>
+  );
+}
+
+function OverviewPanel({ project }: { project: ProjectDetail }) {
+  return (
+    <div className="overview-stack">
+      <section className="overview-block">
+        <h2>Goal</h2>
+        <p>{project.goal || "No goal recorded."}</p>
+        {project.constraints ? (
+          <>
+            <h2>Constraints</h2>
+            <p className="muted">{project.constraints}</p>
+          </>
+        ) : null}
+        {project.seed_questions.length > 0 ? (
+          <>
+            <h2>Seed questions</h2>
+            <ul>
+              {project.seed_questions.map((question) => (
+                <li key={question}>{question}</li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+      </section>
+      <section className="overview-block">
+        <h2>Report</h2>
+        <ReportPanel report={project.report} />
+      </section>
     </div>
   );
 }
@@ -144,28 +174,41 @@ function SearchesPanel({ searches }: { searches: SearchHit[] }) {
     return <div className="empty">No searches recorded yet.</div>;
   }
   return (
-    <div className="search-list">
-      {searches.map((hit, index) => {
-        const href = safeHttpUrl(hit.url);
-        return (
-          <article className="search-item" key={`${hit.cycle}-${hit.url}-${index}`}>
-            <header>
-              <strong>{hit.query || "Untitled query"}</strong>
-              <span className="faint">
-                Cycle {hit.cycle} · {hit.provider} · {formatTimestamp(hit.timestamp)}
-              </span>
-            </header>
-            {href ? (
-              <a href={href} target="_blank" rel="noopener noreferrer">
-                {hit.title || hostnameOf(href)}
-              </a>
-            ) : (
-              <span className="muted">{hit.title || "No source URL"}</span>
-            )}
-            {href ? <div className="faint mono">{hostnameOf(href)}</div> : null}
-          </article>
-        );
-      })}
+    <div className="s2-table-view">
+      <table className="projects sources">
+        <thead>
+          <tr>
+            <th>Cycle</th>
+            <th>Query</th>
+            <th>Source</th>
+            <th>Provider</th>
+            <th>When</th>
+          </tr>
+        </thead>
+        <tbody>
+          {searches.map((hit, index) => {
+            const href = safeHttpUrl(hit.url);
+            return (
+              <tr key={`${hit.cycle}-${hit.url}-${index}`}>
+                <td className="mono">{hit.cycle}</td>
+                <td>{hit.query || "Untitled query"}</td>
+                <td>
+                  {href ? (
+                    <a href={href} target="_blank" rel="noopener noreferrer">
+                      {hit.title || hostnameOf(href)}
+                    </a>
+                  ) : (
+                    <span className="muted">{hit.title || "No source URL"}</span>
+                  )}
+                  {href ? <div className="faint mono">{hostnameOf(href)}</div> : null}
+                </td>
+                <td className="mono">{hit.provider}</td>
+                <td className="mono">{formatTimestamp(hit.timestamp)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -184,7 +227,7 @@ function KnowledgePanel({ entries, empty }: { entries: KnowledgeEntry[]; empty: 
           </header>
           <div className="markdown" dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(entry.body) }} />
           {entry.urls.length > 0 ? (
-            <ul>
+            <ul className="source-urls">
               {entry.urls.map((url) => (
                 <li key={url}>
                   <a href={url} target="_blank" rel="noopener noreferrer">
@@ -200,9 +243,22 @@ function KnowledgePanel({ entries, empty }: { entries: KnowledgeEntry[]; empty: 
   );
 }
 
+function BlockersPanel({ problems }: { problems: string[] }) {
+  if (problems.length === 0) {
+    return <div className="empty">No blockers. The loop is clear to continue.</div>;
+  }
+  return (
+    <ul className="blocker-list">
+      {problems.map((item) => (
+        <li key={item}>{item}</li>
+      ))}
+    </ul>
+  );
+}
+
 function ReportPanel({ report }: { report: string }) {
   if (!report.trim()) {
-    return <div className="empty">No report yet. The dossier appears after the loop writes one.</div>;
+    return <div className="empty inset">No report yet. The dossier appears after the loop writes one.</div>;
   }
-  return <div className="panel markdown" dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(report) }} />;
+  return <div className="markdown" dangerouslySetInnerHTML={{ __html: renderSafeMarkdown(report) }} />;
 }
