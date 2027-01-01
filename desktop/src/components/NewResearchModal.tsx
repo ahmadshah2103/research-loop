@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { CreateProjectRequest } from "../api/types";
-import { Button } from "./spectrum/Button";
-import { Dialog } from "./spectrum/Dialog";
-import { InlineAlert } from "./spectrum/InlineAlert";
+import { Button } from "./geist/Button";
+import { Dialog } from "./geist/Dialog";
+import { InlineAlert } from "./geist/InlineAlert";
 
 interface Props {
   open: boolean;

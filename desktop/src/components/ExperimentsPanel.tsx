@@ -8,8 +8,9 @@ import {
   specFromQuickForm,
   type ExperimentFilter,
 } from "../lib/experiments";
-import { Button } from "./spectrum/Button";
-import { InlineAlert } from "./spectrum/InlineAlert";
+import { Badge } from "./geist/Badge";
+import { Button } from "./geist/Button";
+import { InlineAlert } from "./geist/InlineAlert";
 
 interface Props {
   projectId: string;
@@ -94,7 +95,7 @@ export function ExperimentsPanel({ projectId, preview }: Props) {
             <button
               key={item}
               type="button"
-              className={`s2-tab ${filter === item ? "is-selected" : ""}`}
+              className={`geist-tab ${filter === item ? "is-selected" : ""}`}
               onClick={() => setFilter(item)}
             >
               {item === "all" ? "All" : item === "frontier" ? "Frontier" : "Falsified"}
@@ -112,7 +113,7 @@ export function ExperimentsPanel({ projectId, preview }: Props) {
       {rows.length === 0 ? (
         <div className="empty">No experiment runs in this view yet.</div>
       ) : (
-        <div className="s2-table-view">
+        <div className="geist-table-view">
           <table className="projects experiments">
             <thead>
               <tr>
@@ -214,13 +215,26 @@ function SummaryItem({ label, value }: { label: string; value: string }) {
   );
 }
 
+function experimentTone(status: ExperimentRun["status"]): "green" | "amber" | "red" | "neutral" {
+  if (status === "frontier" || status === "passed") {
+    return "green";
+  }
+  if (status === "falsified") {
+    return "amber";
+  }
+  if (status === "error" || status === "timeout" || status === "blocked_approval") {
+    return "red";
+  }
+  return "neutral";
+}
+
 function ExperimentRow({ run }: { run: ExperimentRun }) {
   return (
     <tr>
       <td className="mono">{run.run_id}</td>
       <td>{run.hypothesis || "Untitled hypothesis"}</td>
       <td>
-        <span className={`status-badge status-${run.status}`}>{run.status.replace("_", " ")}</span>
+        <Badge tone={experimentTone(run.status)}>{run.status.replace("_", " ")}</Badge>
       </td>
       <td className="mono">{formatMetricPair(run.candidate_metrics, run.baseline_metrics)}</td>
       <td className="mono">

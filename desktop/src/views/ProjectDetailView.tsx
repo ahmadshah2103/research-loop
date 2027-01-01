@@ -2,9 +2,9 @@ import { useMemo, useState } from "react";
 import type { KnowledgeEntry, ProjectDetail, SearchHit } from "../api/types";
 import { ExperimentsPanel } from "../components/ExperimentsPanel";
 import { StatusDot } from "../components/StatusDot";
-import { Button } from "../components/spectrum/Button";
-import { InlineAlert } from "../components/spectrum/InlineAlert";
-import { Tabs } from "../components/spectrum/Tabs";
+import { Button } from "../components/geist/Button";
+import { InlineAlert } from "../components/geist/InlineAlert";
+import { Tabs } from "../components/geist/Tabs";
 import {
   canContinue,
   canStart,
@@ -80,7 +80,7 @@ export function ProjectDetailView({
           <Button variant={primaryAction === "start" ? "primary" : "secondary"} disabled={!startEnabled} onClick={onStart}>
             Start
           </Button>
-          <Button variant={primaryAction === "stop" ? "secondary" : "quiet"} disabled={!stopEnabled} onClick={onStop}>
+          <Button variant={primaryAction === "stop" ? "secondary" : "ghost"} disabled={!stopEnabled} onClick={onStop}>
             Stop
           </Button>
           <Button
@@ -177,7 +177,7 @@ function SearchesPanel({ searches }: { searches: SearchHit[] }) {
     return <div className="empty">No searches recorded yet.</div>;
   }
   return (
-    <div className="s2-table-view">
+    <div className="geist-table-view">
       <table className="projects sources">
         <thead>
           <tr>

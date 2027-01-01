@@ -11,10 +11,10 @@ interface Props {
 
 export function InlineAlert({ variant = "neutral", heading, children, action }: Props) {
   return (
-    <div className={`s2-inline-alert s2-inline-alert--${variant}`} role={variant === "negative" ? "alert" : "status"}>
+    <div className={`geist-inline-alert geist-inline-alert--${variant}`} role={variant === "negative" ? "alert" : "status"}>
       <div>
-        <strong className="s2-inline-alert-heading">{heading}</strong>
-        {children ? <div className="s2-inline-alert-content">{children}</div> : null}
+        <strong className="geist-inline-alert-heading">{heading}</strong>
+        {children ? <div className="geist-inline-alert-content">{children}</div> : null}
       </div>
       {action}
     </div>

@@ -1,9 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { applyTheme, readTheme } from "./lib/theme";
 import "./styles.css";
 
-document.documentElement.dataset.theme = localStorage.getItem("research-loop-theme") === "light" ? "light" : "dark";
+applyTheme(readTheme());
 
 const root = document.getElementById("root");
 if (!root) {
