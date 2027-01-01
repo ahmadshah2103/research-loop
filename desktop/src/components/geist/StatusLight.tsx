@@ -10,8 +10,8 @@ interface Props {
 
 export function StatusLight({ variant = "neutral", children, role }: Props) {
   return (
-    <span className={`s2-status-light s2-status-light--${variant}`} role={role}>
-      <span className="s2-status-light-dot" aria-hidden="true" />
+    <span className={`geist-status-light geist-status-light--${variant}`} role={role}>
+      <span className="geist-status-light-dot" aria-hidden="true" />
       <span>{children}</span>
     </span>
   );

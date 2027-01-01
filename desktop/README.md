@@ -98,6 +98,6 @@ The desktop client expects:
 
 Pending MCP safety-queue items appear on Home until a human approves or denies them. Settings includes copyable Claude Code / Codex MCP config.
 
-The UI follows Adobe Spectrum 2 foundations for tokens, spacing, and type, with a Linear-style dashboard: a persistent project sidebar, a quiet main canvas, tiny status dots, and color reserved for running/errored signals and pending MCP escalations.
+The UI follows Vercel’s Geist Design System: a 10-step grayscale, Geist and Geist Mono, 6px controls, hairline borders, and a geometric Research Loop mark. The dashboard keeps a persistent project sidebar, a quiet main canvas, and color reserved for running, blocked, and pending MCP signals.
 
 Keys are write-only from the UI. The settings drawer shows the daemon's `masked_preview` and never echoes a full secret back.

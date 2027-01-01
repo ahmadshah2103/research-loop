@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { Button } from "./spectrum/Button";
-import { InlineAlert } from "./spectrum/InlineAlert";
+import { ResearchLoopMark } from "./ResearchLoopMark";
+import { Button } from "./geist/Button";
+import { InlineAlert } from "./geist/InlineAlert";
 
 interface Props {
   busy: boolean;
@@ -31,6 +32,7 @@ export function FirstRunSetup({ busy, error, onSave }: Props) {
 
   return (
     <section className="first-run">
+      <ResearchLoopMark className="first-run-mark" size={40} title="Research Loop" />
       <p className="first-run-kicker">Welcome</p>
       <h1>Start your first research loop</h1>
       <p className="muted">

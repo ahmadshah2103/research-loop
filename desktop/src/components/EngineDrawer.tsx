@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { DaemonStatus } from "../api/types";
 import { engineKind } from "../lib/tauri";
-import { Button } from "./spectrum/Button";
-import { Dialog } from "./spectrum/Dialog";
+import { Button } from "./geist/Button";
+import { Dialog } from "./geist/Dialog";
 
 interface Props {
   open: boolean;
@@ -61,7 +61,7 @@ export function EngineDrawer({
           Restart engine
         </Button>
         <Button
-          variant="quiet"
+          variant="ghost"
           onClick={async () => {
             await onLoadLogs();
             setShowLogs(true);

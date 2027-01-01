@@ -4,19 +4,14 @@ import { FirstRunSetup } from "./components/FirstRunSetup";
 import { NewResearchModal } from "./components/NewResearchModal";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { Sidebar } from "./components/Sidebar";
-import { Button } from "./components/spectrum/Button";
-import { InlineAlert } from "./components/spectrum/InlineAlert";
+import { Button } from "./components/geist/Button";
+import { InlineAlert } from "./components/geist/InlineAlert";
 import { useResearchLoop } from "./hooks/useResearchLoop";
+import { applyTheme, readStoredTheme, readTheme, THEME_STORAGE_KEY, type Theme } from "./lib/theme";
 import { HomeView } from "./views/HomeView";
 import { ProjectDetailView } from "./views/ProjectDetailView";
 
-type Theme = "dark" | "light";
 type CanvasView = "home" | "approvals";
-
-function readTheme(): Theme {
-  const stored = localStorage.getItem("research-loop-theme");
-  return stored === "light" ? "light" : "dark";
-}
 
 export function App() {
   const loop = useResearchLoop();
@@ -32,10 +27,19 @@ export function App() {
     loop.mode === "live" && !loop.hasLlmKey && !loop.selected && canvasView === "home" && !booting;
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.dataset.colorScheme = theme;
-    localStorage.setItem("research-loop-theme", theme);
+    applyTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const onChange = () => {
+      if (!readStoredTheme()) {
+        setTheme(readTheme());
+      }
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
 
   function showHome() {
     setCanvasView("home");
@@ -71,19 +75,25 @@ export function App() {
         onApprovals={showApprovals}
         onSettings={() => setSettingsOpen(true)}
         onEngine={() => setEngineOpen(true)}
-        onToggleTheme={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
+        onToggleTheme={() =>
+          setTheme((current) => {
+            const next = current === "dark" ? "light" : "dark";
+            localStorage.setItem(THEME_STORAGE_KEY, next);
+            return next;
+          })
+        }
         onRetry={() => void loop.connectLive(true)}
         onPreview={() => void loop.enterPreview()}
       />
       <div className="canvas">
         {booting ? (
           <>
-            <div className="s2-inline-alert s2-inline-alert--neutral canvas-boot-banner" aria-hidden="true">
+            <div className="geist-inline-alert geist-inline-alert--neutral canvas-boot-banner" aria-hidden="true">
               <div>
-                <strong className="s2-inline-alert-heading">Preview sample data</strong>
-                <div className="s2-inline-alert-content">Connect the local daemon to run real projects.</div>
+                <strong className="geist-inline-alert-heading">Preview sample data</strong>
+                <div className="geist-inline-alert-content">Connect the local daemon to run real projects.</div>
               </div>
-              <Button variant="quiet">Use live daemon</Button>
+              <Button variant="ghost">Use live daemon</Button>
             </div>
             <section className="canvas-page canvas-boot" aria-busy="true">
               <header className="canvas-topbar">
@@ -111,7 +121,7 @@ export function App() {
             variant="neutral"
             heading="Preview sample data"
             action={
-              <Button variant="quiet" onClick={() => void loop.connectLive(true)}>
+              <Button variant="ghost" onClick={() => void loop.connectLive(true)}>
                 Use live daemon
               </Button>
             }

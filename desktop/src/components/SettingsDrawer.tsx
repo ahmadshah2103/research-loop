@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { KEY_PROVIDERS, type KeysResponse, type SaveKeysRequest } from "../api/types";
 import { maskSecret, splitApiKeys } from "../lib/format";
 import { MCP_CLAUDE_CURSOR_SNIPPET, MCP_CODEX_SNIPPET, MCP_HTTP_SNIPPET } from "../lib/mcp";
-import { Button } from "./spectrum/Button";
-import { Dialog } from "./spectrum/Dialog";
-import { StatusLight } from "./spectrum/StatusLight";
+import { Button } from "./geist/Button";
+import { Dialog } from "./geist/Dialog";
+import { StatusLight } from "./geist/StatusLight";
 
 interface Props {
   open: boolean;
@@ -68,7 +68,7 @@ export function SettingsDrawer({ open, keys, busy, preview, onClose, onSave }: P
             </div>
             <div className="actions">
               <Button
-                variant="quiet"
+                variant="ghost"
                 onClick={() => setReveal((current) => ({ ...current, [provider.id]: !current[provider.id] }))}
               >
                 {reveal[provider.id] ? "Hide" : "Show"}
@@ -98,7 +98,7 @@ export function SettingsDrawer({ open, keys, busy, preview, onClose, onSave }: P
           actions stay queued until you approve them on Home.
         </p>
         <p className="detail">Claude Code / Cursor</p>
-        <pre className="s2-code">{MCP_CLAUDE_CURSOR_SNIPPET}</pre>
+        <pre className="geist-code">{MCP_CLAUDE_CURSOR_SNIPPET}</pre>
         <div className="actions">
           <Button
             variant="secondary"
@@ -111,7 +111,7 @@ export function SettingsDrawer({ open, keys, busy, preview, onClose, onSave }: P
           </Button>
         </div>
         <p className="detail">Codex</p>
-        <pre className="s2-code">{MCP_CODEX_SNIPPET}</pre>
+        <pre className="geist-code">{MCP_CODEX_SNIPPET}</pre>
         <div className="actions">
           <Button
             variant="secondary"
@@ -124,10 +124,10 @@ export function SettingsDrawer({ open, keys, busy, preview, onClose, onSave }: P
           </Button>
         </div>
         <p className="detail">HTTP transport on the local daemon</p>
-        <pre className="s2-code">{MCP_HTTP_SNIPPET}</pre>
+        <pre className="geist-code">{MCP_HTTP_SNIPPET}</pre>
         <div className="actions">
           <Button
-            variant="quiet"
+            variant="ghost"
             onClick={async () => {
               await copyText(MCP_HTTP_SNIPPET);
               setCopied("http");

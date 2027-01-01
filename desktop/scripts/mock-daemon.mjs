@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Tiny local stand-in for the v0.5 research-loop HTTP API.
- * Used to exercise the desktop client before the backend PR lands.
+ * Tiny local stand-in for the research-loop HTTP API.
+ * Used to exercise the desktop client without the Python daemon.
  */
 import http from "node:http";
 
@@ -16,7 +16,226 @@ const keys = {
   ],
 };
 
-const projects = new Map();
+function isoMinutesAgo(minutes) {
+  return new Date(Date.now() - minutes * 60_000).toISOString();
+}
+
+function summary(project) {
+  const {
+    searches,
+    beliefs,
+    tensions,
+    analogies,
+    dead_ends,
+    discoveries,
+    report,
+    goal,
+    constraints,
+    seed_questions,
+    telemetry,
+    ...rest
+  } = project;
+  return rest;
+}
+
+function makeProject(input) {
+  const id = `p_${Date.now().toString(36)}`;
+  const now = new Date().toISOString();
+  return {
+    id,
+    name: input.name,
+    topic: input.topic,
+    status: "stopped",
+    current_cycle: 0,
+    current_stage: "idle",
+    elapsed_seconds: 0,
+    tokens_burned: 0,
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    total_requests: 0,
+    failed_requests: 0,
+    error_rate: 0,
+    last_error: null,
+    blockers: [],
+    updated_at: now,
+    goal: input.goal ?? "",
+    constraints: input.constraints ?? "",
+    seed_questions: input.seed_questions ?? [],
+    telemetry: {
+      status: "stopped",
+      current_cycle: 0,
+      current_stage: "idle",
+      elapsed_seconds: 0,
+      tokens_burned: 0,
+      prompt_tokens: 0,
+      completion_tokens: 0,
+      total_requests: 0,
+      failed_requests: 0,
+      error_rate: 0,
+      last_error: null,
+    },
+    searches: [],
+    beliefs: [],
+    tensions: [],
+    analogies: [],
+    dead_ends: [],
+    discoveries: [],
+    report: "",
+  };
+}
+
+const projects = new Map([
+  [
+    "filtered-ann",
+    {
+      id: "filtered-ann",
+      name: "Filtered ANN Search",
+      topic: "Predicate- and permission-filtered approximate nearest neighbor search",
+      status: "running",
+      current_cycle: 7,
+      current_stage: "falsify",
+      elapsed_seconds: 18420,
+      tokens_burned: 184220,
+      prompt_tokens: 141880,
+      completion_tokens: 42340,
+      total_requests: 96,
+      failed_requests: 3,
+      error_rate: 0.031,
+      last_error: null,
+      blockers: [],
+      updated_at: isoMinutesAgo(1),
+      goal: "Find mechanisms that keep recall stable when filters are selective, including ACL and grant expiry.",
+      constraints: "No large local GPU. Prefer methods that can be checked against published HNSW / IVF / DiskANN results.",
+      seed_questions: [
+        "Where does filtered HNSW recall collapse as selectivity drops?",
+        "How do ACORN and Filtered-DiskANN handle predicate evaluation during the walk?",
+      ],
+      telemetry: {
+        status: "running",
+        current_cycle: 7,
+        current_stage: "falsify",
+        elapsed_seconds: 18420,
+        tokens_burned: 184220,
+        prompt_tokens: 141880,
+        completion_tokens: 42340,
+        total_requests: 96,
+        failed_requests: 3,
+        error_rate: 0.031,
+        last_error: null,
+      },
+      searches: [
+        {
+          cycle: 7,
+          query: "ACORN filtered HNSW predicate selectivity recall",
+          provider: "arxiv",
+          url: "https://arxiv.org/abs/2403.04871",
+          title: "ACORN: Performant and Predicate-Agnostic Search Over Vector Embeddings",
+          timestamp: isoMinutesAgo(4),
+        },
+      ],
+      beliefs: [
+        {
+          id: "b1",
+          title: "Selectivity cliffs are a planner problem, not only an index problem",
+          body: "When a filter matches a tiny fraction of vectors, graph walks that ignore the predicate waste hops.",
+          timestamp: isoMinutesAgo(40),
+          urls: ["https://arxiv.org/abs/2403.04871"],
+        },
+      ],
+      tensions: [],
+      analogies: [],
+      dead_ends: [],
+      discoveries: [],
+      report: "# Filtered ANN interim report\n\nCycle 7 is testing predicate-agnostic expansion under expiring grants.\n",
+    },
+  ],
+  [
+    "grant-expiry",
+    {
+      id: "grant-expiry",
+      name: "Grant expiry in vector search",
+      topic: "Revocation and TTL for permission-filtered retrieval",
+      status: "paused",
+      current_cycle: 3,
+      current_stage: "compress",
+      elapsed_seconds: 4860,
+      tokens_burned: 52110,
+      prompt_tokens: 39400,
+      completion_tokens: 12710,
+      total_requests: 28,
+      failed_requests: 1,
+      error_rate: 0.036,
+      last_error: null,
+      blockers: ["Paused after quota sleep; waiting for Gemini refill."],
+      updated_at: isoMinutesAgo(18),
+      goal: "Determine how cached allow-lists should be invalidated when a grant expires.",
+      constraints: "Stay within published systems; no production tenant data.",
+      seed_questions: ["What snapshot should a filtered walk use when grants change mid-query?"],
+      telemetry: {
+        status: "paused",
+        current_cycle: 3,
+        current_stage: "compress",
+        elapsed_seconds: 4860,
+        tokens_burned: 52110,
+        prompt_tokens: 39400,
+        completion_tokens: 12710,
+        total_requests: 28,
+        failed_requests: 1,
+        error_rate: 0.036,
+        last_error: null,
+      },
+      searches: [],
+      beliefs: [],
+      tensions: [],
+      analogies: [],
+      dead_ends: [],
+      discoveries: [],
+      report: "",
+    },
+  ],
+]);
+
+const experiments = {
+  "filtered-ann": [
+    {
+      run_id: "run_preview_win",
+      spec_id: "hnsw-filter",
+      hypothesis: "Predicate-aware HNSW keeps recall above 0.90 at 1% selectivity.",
+      status: "frontier",
+      git_sha: "a1b2c3d4e5f6",
+      started_at: isoMinutesAgo(40),
+      ended_at: isoMinutesAgo(39),
+      wall_sec: 12.4,
+      cpu_sec: 11.1,
+      exit_code: 0,
+      baseline_metrics: { recall: 0.81, latency_ms: 18 },
+      candidate_metrics: { recall: 0.93, latency_ms: 16 },
+      is_frontier: true,
+      verdict_reason: "candidate passed thresholds and is not dominated",
+      hardware_meta: { cpu_count: 8 },
+      artifact_dir: "experiments/runs/run_preview_win",
+    },
+    {
+      run_id: "run_preview_dead",
+      spec_id: "post-filter",
+      hypothesis: "Post-filtering after an unfiltered HNSW walk is enough at 1% selectivity.",
+      status: "falsified",
+      git_sha: "a1b2c3d4e5f6",
+      started_at: isoMinutesAgo(28),
+      ended_at: isoMinutesAgo(27),
+      wall_sec: 9.8,
+      cpu_sec: 8.4,
+      exit_code: 0,
+      baseline_metrics: { recall: 0.81, latency_ms: 18 },
+      candidate_metrics: { recall: 0.62, latency_ms: 14 },
+      is_frontier: false,
+      verdict_reason: "candidate failed metric threshold: recall=0.62 below threshold 0.9 (higher is better)",
+      hardware_meta: { cpu_count: 8 },
+      artifact_dir: "experiments/runs/run_preview_dead",
+    },
+  ],
+};
+
 const escalations = [
   {
     id: "esc-1",
@@ -68,54 +287,17 @@ function mask(keysList) {
   return `${first.slice(0, 3)}${"•".repeat(8)}${first.slice(-4)}`;
 }
 
-function summary(project) {
-  const { searches, beliefs, tensions, analogies, dead_ends, discoveries, report, goal, constraints, seed_questions, telemetry, ...rest } = project;
-  return rest;
-}
-
-function makeProject(input) {
-  const id = `p_${Date.now().toString(36)}`;
-  const now = new Date().toISOString();
+function summarizeExperiments(runs) {
+  const frontier = runs.filter((run) => run.is_frontier || run.status === "frontier");
   return {
-    id,
-    name: input.name,
-    topic: input.topic,
-    status: "stopped",
-    current_cycle: 0,
-    current_stage: "idle",
-    elapsed_seconds: 0,
-    tokens_burned: 0,
-    prompt_tokens: 0,
-    completion_tokens: 0,
-    total_requests: 0,
-    failed_requests: 0,
-    error_rate: 0,
-    last_error: null,
-    blockers: [],
-    updated_at: now,
-    goal: input.goal ?? "",
-    constraints: input.constraints ?? "",
-    seed_questions: input.seed_questions ?? [],
-    telemetry: {
-      status: "stopped",
-      current_cycle: 0,
-      current_stage: "idle",
-      elapsed_seconds: 0,
-      tokens_burned: 0,
-      prompt_tokens: 0,
-      completion_tokens: 0,
-      total_requests: 0,
-      failed_requests: 0,
-      error_rate: 0,
-      last_error: null,
+    runs,
+    frontier,
+    summary: {
+      total: runs.length,
+      frontier: frontier.length,
+      falsified: runs.filter((run) => run.status === "falsified").length,
+      blocked: runs.filter((run) => run.status === "blocked_approval").length,
     },
-    searches: [],
-    beliefs: [],
-    tensions: [],
-    analogies: [],
-    dead_ends: [],
-    discoveries: [],
-    report: "",
   };
 }
 
@@ -126,8 +308,12 @@ const server = http.createServer(async (req, res) => {
   }
   const url = new URL(req.url ?? "/", `http://${HOST}:${PORT}`);
   try {
-    if (req.method === "GET" && url.pathname === "/api/v1/health") {
-      json(res, 200, { status: "ok", daemon: true });
+    if (req.method === "GET" && (url.pathname === "/health" || url.pathname === "/api/v1/health")) {
+      json(res, 200, { status: "ok", daemon: true, version: "0.8.0" });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/v1/doctor") {
+      json(res, 200, { ok: true, checks: [] });
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/v1/keys") {
@@ -149,6 +335,18 @@ const server = http.createServer(async (req, res) => {
           : row,
       );
       json(res, 200, keys);
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/v1/keys/validate") {
+      const body = await readBody(req);
+      const apiKeys = Array.isArray(body.api_keys) ? body.api_keys.map(String) : [];
+      json(res, 200, {
+        ok: apiKeys.length > 0,
+        provider: String(body.provider ?? ""),
+        checked: apiKeys.length,
+        error: apiKeys.length > 0 ? null : "No keys provided.",
+        results: [],
+      });
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/v1/escalations") {
@@ -177,6 +375,42 @@ const server = http.createServer(async (req, res) => {
       projects.set(project.id, project);
       json(res, 200, project);
       return;
+    }
+    const experimentsMatch = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)\/experiments(?:\/run)?$/);
+    if (experimentsMatch) {
+      const projectId = decodeURIComponent(experimentsMatch[1]);
+      if (!projects.has(projectId)) {
+        json(res, 404, { error: "not found" });
+        return;
+      }
+      if (req.method === "GET") {
+        json(res, 200, summarizeExperiments(experiments[projectId] ?? []));
+        return;
+      }
+      if (req.method === "POST") {
+        const spec = await readBody(req);
+        const run = {
+          run_id: `run_mock_${Date.now().toString(36)}`,
+          spec_id: String(spec.id ?? "exp"),
+          hypothesis: String(spec.hypothesis ?? ""),
+          status: "frontier",
+          git_sha: "mock",
+          started_at: new Date().toISOString(),
+          ended_at: new Date().toISOString(),
+          wall_sec: 0.4,
+          cpu_sec: 0.3,
+          exit_code: 0,
+          baseline_metrics: { score: 0.5 },
+          candidate_metrics: { score: 0.8 },
+          is_frontier: true,
+          verdict_reason: "Mock daemon records a synthetic frontier win.",
+          hardware_meta: { mock: true },
+          artifact_dir: "",
+        };
+        experiments[projectId] = [...(experiments[projectId] ?? []), run];
+        json(res, 200, summarizeExperiments(experiments[projectId]));
+        return;
+      }
     }
     const detail = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)$/);
     if (req.method === "GET" && detail) {

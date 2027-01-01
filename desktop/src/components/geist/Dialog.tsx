@@ -53,16 +53,19 @@ export function Dialog({ open, title, labelledBy, variant = "modal", onClose, ch
 
   return (
     <>
-      <div className="s2-underlay" onClick={onClose} />
+      <div className="geist-underlay" onClick={onClose} />
       <div
         ref={dialogRef}
-        className={variant === "drawer" ? "s2-drawer" : "s2-dialog"}
+        className={variant === "drawer" ? "geist-drawer" : "geist-dialog"}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
         tabIndex={-1}
       >
-        <h2 id={labelledBy}>{title}</h2>
+        <div className="geist-dialog-head">
+          <h2 id={labelledBy}>{title}</h2>
+          <kbd className="geist-kbd">Esc</kbd>
+        </div>
         {children}
       </div>
     </>

@@ -1,8 +1,9 @@
 import type { ConnectionMode, DaemonStatus, ProjectSummary } from "../api/types";
 import { formatElapsed } from "../lib/format";
 import { engineKind } from "../lib/tauri";
+import { ResearchLoopMark } from "./ResearchLoopMark";
 import { StatusDot } from "./StatusDot";
-import { Button } from "./spectrum/Button";
+import { Button } from "./geist/Button";
 
 interface Props {
   projects: ProjectSummary[];
@@ -83,7 +84,7 @@ export function Sidebar({
       <div className="sidebar-brand">
         <button type="button" className="sidebar-brand-btn" onClick={onHome}>
           <span className="sidebar-mark" aria-hidden="true">
-            R
+            <ResearchLoopMark size={20} />
           </span>
           <span className="sidebar-brand-text">
             <strong>Research Loop</strong>
@@ -117,7 +118,7 @@ export function Sidebar({
 
       <div className="sidebar-new">
         <Button variant="primary" className="sidebar-new-btn" onClick={onNew}>
-          + New Research
+          New Research
         </Button>
       </div>
 

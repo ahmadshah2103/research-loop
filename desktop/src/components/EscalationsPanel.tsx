@@ -1,6 +1,6 @@
 import type { Escalation, EscalationDecision, ProjectSummary } from "../api/types";
 import { formatTimestamp } from "../lib/format";
-import { Button } from "./spectrum/Button";
+import { Button } from "./geist/Button";
 
 interface Props {
   escalations: Escalation[];
@@ -51,7 +51,7 @@ export function EscalationsPanel({ escalations, projects, busyAction, onResolve 
               <Button variant="secondary" disabled={busyAction !== null} onClick={() => onResolve(item.id, "approve")}>
                 Approve
               </Button>
-              <Button variant="quiet" disabled={busyAction !== null} onClick={() => onResolve(item.id, "deny")}>
+              <Button variant="ghost" disabled={busyAction !== null} onClick={() => onResolve(item.id, "deny")}>
                 Deny
               </Button>
             </div>

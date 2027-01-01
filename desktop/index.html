@@ -5,18 +5,42 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <title>Research Loop</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/styles.css" />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23111'/><rect x='8' y='8' width='16' height='16' rx='4' fill='none' stroke='%23f2f2f2' stroke-width='2'/></svg>" />
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("research-loop-theme");
+          var theme =
+            stored === "light" || stored === "dark"
+              ? stored
+              : window.matchMedia("(prefers-color-scheme: light)").matches
+                ? "light"
+                : "dark";
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.dataset.colorScheme = theme;
+          document.documentElement.style.colorScheme = theme;
+        } catch (error) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root">
       <div class="app-shell" aria-hidden="true">
-        <aside class="sidebar"></aside>
+        <aside class="sidebar">
+          <div class="sidebar-brand">
+            <span class="sidebar-mark" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 32 32" fill="none">
+                <path fill="currentColor" fill-rule="evenodd" d="M18 3H8L3 8v14l5 5h10v-5H10.5L8 19.5v-9L10.5 8H18V3Zm-2 5h-4.2L10 10.2v7.6L11.8 20H16v-5h-2.2l-.6-.6v-4.8l.6-.6H16V8ZM14 29h10l5-5V10l-5-5H14v5h7.5L24 12.5v9L21.5 24H14v5Zm2-5h4.2L22 21.8v-7.6L20.2 12H16v5h2.2l.6.6v4.8l-.6.6H16v5Z"/>
+              </svg>
+            </span>
+          </div>
+        </aside>
         <div class="canvas">
-          <div class="s2-inline-alert s2-inline-alert--neutral canvas-boot-banner">
+          <div class="geist-inline-alert geist-inline-alert--neutral canvas-boot-banner">
             <div>
-              <strong class="s2-inline-alert-heading">Preview sample data</strong>
-              <div class="s2-inline-alert-content">Connect the local daemon to run real projects.</div>
+              <strong class="geist-inline-alert-heading">Preview sample data</strong>
+              <div class="geist-inline-alert-content">Connect the local daemon to run real projects.</div>
             </div>
           </div>
           <section class="canvas-page canvas-boot">
@@ -31,7 +55,8 @@
       </div>
     </div>
     <style>
-      html, body, #root { margin: 0; height: 100%; background: #111; }
+      html, body, #root { margin: 0; height: 100%; background: #000; color: #ededed; }
+      html[data-theme="light"], html[data-theme="light"] body, html[data-theme="light"] #root { background: #fff; color: #171717; }
       .canvas-boot-banner { visibility: hidden; }
     </style>
     <script type="module" src="/src/main.tsx"></script>
