@@ -87,15 +87,15 @@ a:hover {
 }
 
 .sidebar-mark {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 5px;
   background: var(--spectrum-gray-800);
   color: var(--spectrum-gray-25);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0;
   flex: 0 0 auto;
@@ -146,7 +146,14 @@ a:hover {
 .sidebar-conn-actions {
   display: flex;
   gap: 8px;
+  min-height: 22px;
   padding: 4px 4px 0 32px;
+}
+
+.sidebar-conn-placeholder {
+  visibility: hidden;
+  display: inline-flex;
+  min-height: 22px;
 }
 
 .text-btn {
@@ -182,7 +189,7 @@ a:hover {
   align-items: center;
   padding: 4px 16px 6px;
   color: var(--spectrum-neutral-subdued-content-color-default);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -190,6 +197,8 @@ a:hover {
 
 .sidebar-projects {
   overflow: auto;
+  min-height: 0;
+  flex: 1;
   padding: 0 8px 8px;
 }
 
@@ -214,6 +223,27 @@ a:hover {
 
 .sidebar-project {
   padding: 7px 8px;
+}
+
+.sidebar-project-skeleton {
+  pointer-events: none;
+}
+
+.sidebar-project-skeleton .sidebar-project-name,
+.sidebar-project-skeleton .sidebar-project-meta {
+  display: block;
+  border-radius: 4px;
+  background: var(--spectrum-gray-100);
+  color: transparent;
+}
+
+.sidebar-project-skeleton .sidebar-project-name {
+  width: 72%;
+}
+
+.sidebar-project-skeleton .sidebar-project-meta {
+  width: 40%;
+  margin-top: 4px;
 }
 
 .sidebar-project:hover,
@@ -320,7 +350,7 @@ a:hover {
   border-radius: 999px;
   background: var(--spectrum-gray-200);
   color: var(--spectrum-neutral-content-color-default);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   display: inline-flex;
   align-items: center;
@@ -346,10 +376,32 @@ a:hover {
   margin: 12px 20px 0;
 }
 
-.engine-boot {
-  margin: 12px 20px 0;
-  color: var(--spectrum-neutral-subdued-content-color-default);
-  font-size: var(--spectrum-font-size-75);
+.canvas-boot-banner {
+  visibility: hidden;
+}
+
+.canvas-boot {
+  min-height: 0;
+}
+
+.canvas-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.canvas-skeleton-banner {
+  height: 168px;
+  border-radius: 6px;
+  background: var(--spectrum-background-layer-1-color);
+  border: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
+}
+
+.canvas-skeleton-row {
+  height: 52px;
+  border-radius: 6px;
+  background: var(--spectrum-background-layer-1-color);
+  border: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
 }
 
 .first-run {
@@ -360,7 +412,7 @@ a:hover {
 .first-run-kicker {
   margin: 0 0 6px;
   color: var(--spectrum-neutral-subdued-content-color-default);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -431,7 +483,7 @@ a:hover {
   border-radius: 6px;
   background: var(--spectrum-background-base-color);
   font-family: var(--spectrum-font-family-mono);
-  font-size: 11px;
+  font-size: 12px;
   white-space: pre-wrap;
 }
 
@@ -446,10 +498,16 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 12px 16px;
   min-height: 52px;
   padding: 10px 20px;
   border-bottom: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
+}
+
+.canvas-title {
+  min-width: 0;
+  flex: 1 1 180px;
 }
 
 .canvas-title h1 {
@@ -458,6 +516,11 @@ a:hover {
   line-height: 20px;
   font-weight: 600;
   letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.canvas-title p {
+  overflow-wrap: anywhere;
 }
 
 .canvas-title p {
@@ -483,6 +546,7 @@ a:hover {
 }
 
 .canvas-tabs {
+  min-width: 0;
   padding: 0 20px;
 }
 
@@ -680,6 +744,17 @@ table.projects {
   min-width: 860px;
 }
 
+table.projects .col-action {
+  position: sticky;
+  right: 0;
+  background: var(--spectrum-background-base-color);
+  z-index: 1;
+}
+
+table.projects thead .col-action {
+  background: var(--spectrum-background-layer-1-color);
+}
+
 table.projects th,
 table.projects td {
   text-align: left;
@@ -689,7 +764,7 @@ table.projects td {
 }
 
 table.projects th {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -742,7 +817,7 @@ table.projects.experiments tbody tr {
   border: var(--spectrum-border-width-100) solid var(--spectrum-gray-300);
   border-radius: 999px;
   padding: 1px 8px;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.02em;
   text-transform: lowercase;
 }
@@ -766,11 +841,27 @@ table.projects tbody tr:last-child td {
   border-bottom: 0;
 }
 
+.project-name-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
 .project-name {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  min-width: 220px;
+  min-width: 0;
+}
+
+.project-name strong,
+.project-name span,
+.source-title,
+.source-cell {
+  overflow-wrap: break-word;
 }
 
 .project-name strong {
@@ -792,8 +883,14 @@ table.projects tbody tr:last-child td {
 
 .row-actions {
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
+}
+
+.detail-actions {
+  flex: 0 1 auto;
+  justify-content: flex-end;
 }
 
 .blocker-count {
@@ -909,6 +1006,7 @@ table.projects tbody tr:last-child td {
 
 .telemetry-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: 0;
   overflow: auto;
@@ -926,7 +1024,7 @@ table.projects tbody tr:last-child td {
 
 .telemetry-item span {
   color: var(--spectrum-neutral-subdued-content-color-default);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .telemetry-item strong {
@@ -936,9 +1034,10 @@ table.projects tbody tr:last-child td {
 
 .s2-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   border-bottom: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
-  overflow: auto;
+  overflow: visible;
 }
 
 .s2-tab {
@@ -949,7 +1048,8 @@ table.projects tbody tr:last-child td {
   border-bottom: 2px solid transparent;
   font-weight: 500;
   font-size: 13px;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .s2-tab.is-selected {
@@ -1084,24 +1184,116 @@ table.projects tbody tr:last-child td {
   margin: 8px 0;
 }
 
+@media (max-width: 1100px) {
+  table.projects {
+    min-width: 0;
+  }
+
+  table.projects .col-secondary {
+    display: none;
+  }
+}
+
 @media (max-width: 960px) {
+  html,
+  body,
+  #root {
+    height: auto;
+    min-height: 100%;
+    overflow: auto;
+  }
+
   .app-shell {
+    height: auto;
+    min-height: 100%;
     grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto auto;
   }
 
   .sidebar {
-    max-height: 42vh;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    align-self: start;
     border-right: 0;
     border-bottom: var(--spectrum-border-width-100) solid var(--spectrum-gray-200);
   }
 
+  .sidebar-section {
+    flex: none;
+  }
+
+  .sidebar-projects {
+    overflow: auto;
+    flex: none;
+    max-height: min(32vh, 280px);
+  }
+
+  .sidebar-footer {
+    flex: 0 0 auto;
+  }
+
+  .canvas {
+    min-height: 50vh;
+    overflow: auto;
+  }
+
   .canvas-topbar,
-  .escalation-item {
+  .escalation-item,
+  .s2-inline-alert {
     flex-wrap: wrap;
+  }
+
+  .canvas-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+  }
+
+  .detail-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  table.projects .status-dot-label {
+    display: none;
+  }
+
+  .s2-inline-alert .s2-button {
+    white-space: nowrap;
   }
 
   .experiment-quick-grid {
     grid-template-columns: 1fr;
+  }
+
+  .s2-button,
+  .s2-action-button,
+  .first-run-provider,
+  .sidebar-nav-item,
+  .sidebar-project,
+  .sidebar-brand-btn,
+  .engine-pill,
+  .text-btn,
+  .s2-tab,
+  .project-name-btn {
+    min-height: 44px;
+  }
+
+  .first-run-providers,
+  .sidebar-footer,
+  .row-actions,
+  .actions,
+  .engine-actions,
+  .sidebar-conn-actions {
+    gap: 8px;
+  }
+
+  .sidebar-footer {
+    gap: 8px;
+  }
+
+  .sidebar-conn-actions {
+    min-height: 44px;
   }
 }

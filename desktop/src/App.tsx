@@ -77,9 +77,34 @@ export function App() {
       />
       <div className="canvas">
         {booting ? (
-          <p className="engine-boot" role="status">
-            Starting local engine…
-          </p>
+          <>
+            <div className="s2-inline-alert s2-inline-alert--neutral canvas-boot-banner" aria-hidden="true">
+              <div>
+                <strong className="s2-inline-alert-heading">Preview sample data</strong>
+                <div className="s2-inline-alert-content">Connect the local daemon to run real projects.</div>
+              </div>
+              <Button variant="quiet">Use live daemon</Button>
+            </div>
+            <section className="canvas-page canvas-boot" aria-busy="true">
+              <header className="canvas-topbar">
+                <div className="canvas-title">
+                  <h1>Research</h1>
+                  <p className="muted" role="status">
+                    Starting local engine…
+                  </p>
+                </div>
+              </header>
+              <div className="canvas-body">
+                <div className="canvas-skeleton" aria-hidden="true">
+                  <div className="canvas-skeleton-banner" />
+                  <div className="canvas-skeleton-row" />
+                  <div className="canvas-skeleton-row" />
+                  <div className="canvas-skeleton-row" />
+                  <div className="canvas-skeleton-row" />
+                </div>
+              </div>
+            </section>
+          </>
         ) : null}
         {loop.mode === "preview" && !booting ? (
           <InlineAlert
@@ -99,7 +124,7 @@ export function App() {
             {loop.error}
           </InlineAlert>
         ) : null}
-        {showFirstRun ? (
+        {booting ? null : showFirstRun ? (
           <div className="canvas-body">
             <FirstRunSetup
               busy={loop.busyAction === "keys"}

@@ -5,10 +5,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <title>Research Loop</title>
+    <link rel="stylesheet" href="/src/styles.css" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23111'/><rect x='8' y='8' width='16' height='16' rx='4' fill='none' stroke='%23f2f2f2' stroke-width='2'/></svg>" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="app-shell" aria-hidden="true">
+        <aside class="sidebar"></aside>
+        <div class="canvas">
+          <div class="s2-inline-alert s2-inline-alert--neutral canvas-boot-banner">
+            <div>
+              <strong class="s2-inline-alert-heading">Preview sample data</strong>
+              <div class="s2-inline-alert-content">Connect the local daemon to run real projects.</div>
+            </div>
+          </div>
+          <section class="canvas-page canvas-boot">
+            <header class="canvas-topbar">
+              <div class="canvas-title">
+                <h1>Research</h1>
+                <p class="muted">Starting local engine…</p>
+              </div>
+            </header>
+          </section>
+        </div>
+      </div>
+    </div>
+    <style>
+      html, body, #root { margin: 0; height: 100%; background: #111; }
+      .canvas-boot-banner { visibility: hidden; }
+    </style>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

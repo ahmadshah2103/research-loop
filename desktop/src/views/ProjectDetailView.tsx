@@ -76,7 +76,7 @@ export function ProjectDetailView({
           </div>
           {project.topic ? <p className="muted">{project.topic}</p> : null}
         </div>
-        <div className="row-actions">
+        <div className="row-actions detail-actions">
           <Button variant={primaryAction === "start" ? "primary" : "secondary"} disabled={!startEnabled} onClick={onStart}>
             Start
           </Button>
@@ -181,11 +181,11 @@ function SearchesPanel({ searches }: { searches: SearchHit[] }) {
       <table className="projects sources">
         <thead>
           <tr>
-            <th>Cycle</th>
+            <th className="col-secondary">Cycle</th>
             <th>Query</th>
             <th>Source</th>
-            <th>Provider</th>
-            <th>When</th>
+            <th className="col-secondary">Provider</th>
+            <th className="col-secondary">When</th>
           </tr>
         </thead>
         <tbody>
@@ -193,20 +193,20 @@ function SearchesPanel({ searches }: { searches: SearchHit[] }) {
             const href = safeHttpUrl(hit.url);
             return (
               <tr key={`${hit.cycle}-${hit.url}-${index}`}>
-                <td className="mono">{hit.cycle}</td>
+                <td className="mono col-secondary">{hit.cycle}</td>
                 <td>{hit.query || "Untitled query"}</td>
-                <td>
+                <td className="source-cell">
                   {href ? (
-                    <a href={href} target="_blank" rel="noopener noreferrer">
+                    <a className="source-title" href={href} target="_blank" rel="noopener noreferrer">
                       {hit.title || hostnameOf(href)}
                     </a>
                   ) : (
-                    <span className="muted">{hit.title || "No source URL"}</span>
+                    <span className="muted source-title">{hit.title || "No source URL"}</span>
                   )}
                   {href ? <div className="faint mono">{hostnameOf(href)}</div> : null}
                 </td>
-                <td className="mono">{hit.provider}</td>
-                <td className="mono">{formatTimestamp(hit.timestamp)}</td>
+                <td className="mono col-secondary">{hit.provider}</td>
+                <td className="mono col-secondary">{formatTimestamp(hit.timestamp)}</td>
               </tr>
             );
           })}

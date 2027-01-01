@@ -1,4 +1,5 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { focusInitialElement, trapTabKey } from "../../lib/focusTrap";
 
 interface Props {
   open: boolean;
@@ -10,18 +11,41 @@ interface Props {
 }
 
 export function Dialog({ open, title, labelledBy, variant = "modal", onClose, children }: Props) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) {
       return;
     }
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    if (dialog) {
+      focusInitialElement(dialog);
+    }
+
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        onClose();
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (dialogRef.current) {
+        trapTabKey(event, dialogRef.current);
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      const restore = restoreFocusRef.current;
+      restoreFocusRef.current = null;
+      if (restore && document.contains(restore)) {
+        restore.focus();
+      }
+    };
+  }, [open]);
 
   if (!open) {
     return null;
@@ -31,10 +55,12 @@ export function Dialog({ open, title, labelledBy, variant = "modal", onClose, ch
     <>
       <div className="s2-underlay" onClick={onClose} />
       <div
+        ref={dialogRef}
         className={variant === "drawer" ? "s2-drawer" : "s2-dialog"}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
+        tabIndex={-1}
       >
         <h2 id={labelledBy}>{title}</h2>
         {children}

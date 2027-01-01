@@ -93,16 +93,24 @@ export function Sidebar({
             </span>
           </span>
         </button>
-        {mode !== "live" && !startingEngine ? (
+        {mode !== "live" || startingEngine ? (
           <div className="sidebar-conn-actions">
-            <button type="button" className="text-btn" onClick={onRetry} disabled={connecting}>
-              Retry
-            </button>
-            {mode !== "preview" && !liveAvailable ? (
-              <button type="button" className="text-btn" onClick={onPreview}>
-                Preview
-              </button>
-            ) : null}
+            {startingEngine ? (
+              <span className="text-btn sidebar-conn-placeholder" aria-hidden="true">
+                Retry
+              </span>
+            ) : (
+              <>
+                <button type="button" className="text-btn" onClick={onRetry} disabled={connecting}>
+                  Retry
+                </button>
+                {mode !== "preview" && !liveAvailable ? (
+                  <button type="button" className="text-btn" onClick={onPreview}>
+                    Preview
+                  </button>
+                ) : null}
+              </>
+            )}
           </div>
         ) : null}
       </div>
@@ -119,7 +127,17 @@ export function Sidebar({
           <span className="mono faint">{projects.length}</span>
         </div>
         <nav className="sidebar-projects" aria-label="Research projects">
-          {projects.length === 0 ? (
+          {startingEngine && projects.length === 0 ? (
+            [0, 1, 2, 3].map((index) => (
+              <div key={index} className="sidebar-project sidebar-project-skeleton" aria-hidden="true">
+                <span className="status-dot" />
+                <span className="sidebar-project-copy">
+                  <span className="sidebar-project-name">&nbsp;</span>
+                  <span className="sidebar-project-meta mono">&nbsp;</span>
+                </span>
+              </div>
+            ))
+          ) : projects.length === 0 ? (
             <p className="sidebar-empty">No projects yet</p>
           ) : (
             projects.map((project) => {
