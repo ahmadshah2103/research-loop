@@ -325,6 +325,9 @@ def _parse_loop(raw: Any) -> LoopConfig:
     persist = data.get("persist_router_state", True)
     if isinstance(persist, str):
         persist = persist.strip().lower() in {"1", "true", "yes", "on"}
+    prior_art_enabled = data.get("prior_art_enabled", True)
+    if isinstance(prior_art_enabled, str):
+        prior_art_enabled = prior_art_enabled.strip().lower() in {"1", "true", "yes", "on"}
     try:
         temperatures = data.get("temperatures") or {}
         if temperatures and not isinstance(temperatures, dict):
@@ -339,6 +342,9 @@ def _parse_loop(raw: Any) -> LoopConfig:
             falsify_queries=int(data.get("falsify_queries", 1)),
             persist_router_state=bool(persist),
             daemon_idle_seconds=float(data.get("daemon_idle_seconds", 1.0)),
+            prior_art_enabled=bool(prior_art_enabled),
+            prior_art_queries=int(data.get("prior_art_queries", 2)),
+            max_consecutive_same_frontier=int(data.get("max_consecutive_same_frontier", 2)),
             temperatures=parsed_temps,
         )
     except ValueError as exc:

@@ -27,6 +27,7 @@ class TargetOutput:
     pivot_reason: str | None = None
     search_queries: list[str] = field(default_factory=list)
     falsification_query: str = ""
+    frontier_tag: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -39,6 +40,7 @@ class TargetOutput:
             "pivot_reason": self.pivot_reason,
             "search_queries": list(self.search_queries),
             "falsification_query": self.falsification_query,
+            "frontier_tag": self.frontier_tag,
         }
 
     @classmethod
@@ -68,6 +70,7 @@ class TargetOutput:
             pivot_reason=(str(data["pivot_reason"]) if data.get("pivot_reason") else None),
             search_queries=queries[:3],
             falsification_query=falsification,
+            frontier_tag=(str(data["frontier_tag"]).strip() if data.get("frontier_tag") else None),
         )
 
 
@@ -210,15 +213,22 @@ class ExperimentProposal:
     threshold: str
     falsification_condition: str
     sources: list[str] = field(default_factory=list)
+    evidence_quote: str = ""
+    prior_art_classification: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "setup": self.setup,
             "metric": self.metric,
             "threshold": self.threshold,
             "falsification_condition": self.falsification_condition,
             "sources": list(self.sources),
         }
+        if self.evidence_quote:
+            payload["evidence_quote"] = self.evidence_quote
+        if self.prior_art_classification:
+            payload["prior_art_classification"] = self.prior_art_classification
+        return payload
 
     def render(self) -> str:
         cites = f" Sources: {', '.join(self.sources)}." if self.sources else ""
@@ -482,6 +492,8 @@ def _parse_proposal(item: Any, index: int) -> ExperimentProposal:
         threshold=threshold,
         falsification_condition=falsify,
         sources=_only_http_urls(item.get("sources") or []),
+        evidence_quote=str(item.get("evidence_quote") or "").strip(),
+        prior_art_classification=str(item.get("prior_art_classification") or "").strip(),
     )
 
 

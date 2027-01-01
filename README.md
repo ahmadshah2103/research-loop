@@ -2,7 +2,7 @@
 
 24/7 autonomous research engine for people without large local GPUs. It rotates Gemini API keys first, falls back across OpenAI-compatible providers, and sleeps cleanly until quota refill instead of crashing or busy-looping. The engine *discovers* — following surprise and prediction error — rather than turning into an infinite scraper.
 
-Milestone 1 shipped the key-pool router and crash-safe state store. Milestone 2 added grounded search, the 4-stage cognitive loop, CLI, and dossier. Milestone 3 adds the Filtered ANN benchmark brief, 24/7 packaging, and an opt-in live search smoke test. v0.2 fixed live-benchmark routing, merge search, compression, and citations. v0.3 adds verbatim-quote grounding for numeric claims, engineering-result preservation, compressor/dossier repairs, and a constructive critic.
+Milestone 1 shipped the key-pool router and crash-safe state store. Milestone 2 added grounded search, the 4-stage cognitive loop, CLI, and dossier. Milestone 3 adds the Filtered ANN benchmark brief, 24/7 packaging, and an opt-in live search smoke test. v0.2 fixed live-benchmark routing, merge search, compression, and citations. v0.3 adds verbatim-quote grounding for numeric claims, engineering-result preservation, compressor/dossier repairs, and a constructive critic. v0.4 adds a mandatory prior-art / literature-review gate and frontier rotation so multi-cycle runs cover the research frontier instead of reinventing published mechanisms.
 
 ## 2-minute quickstart
 
@@ -110,10 +110,12 @@ The smoke run queries live arXiv, OpenAlex, and DuckDuckGo with short Filtered A
 2. **Separate generating from judging.** Distinct LLM passes per cycle so the same model is never asked to invent and then bless its own ideas.
 3. **Aggressive compression (Day 30 = Day 1).** Hard item and byte caps on living files; overflow moves to `archive/`.
 4. **Dry-vein / stagnation breaker.** After 3 dry cycles the next Target stage is a forced zoom-out or lateral pivot.
-5. **Resilient 24/7 routing.** Rotate keys, fall back across providers, isolate revoked keys, and sleep until the earliest refill window.
-6. **Ground every claim.** Search results and dossier citations carry verified `http`/`https` URLs. Beliefs and discoveries with zero grounded URLs stay in `tensions.md` as unverified. Quantitative claims also need a verbatim `evidence_quote` that appears in the cited source text.
-7. **Compress with a separate LLM pass.** Stage 4 merges beliefs, drops near-duplicate analogies, updates matching tensions in place, and writes concrete experiment proposals, with a deterministic fallback if the compressor JSON is invalid.
-8. **Keep engineering evidence in view.** Merged search returns 8 hits by default and reserves slots for non-academic web/docs results. arXiv fetches prefer HTML full text, already-fetched URLs are skipped on later cycles, and DuckDuckGo cools down after repeated HTTP 202 challenges.
+5. **Frontier rotation.** After `max_consecutive_same_frontier` cycles (default 2) on the same sub-question or tension cluster, Stage 1 must rotate to an under-explored open tension or a different sub-question from `brief.md`, even when `dry_cycles == 0`. Dry-cycle pivots stay independent.
+6. **Mandatory prior-art gate.** After Falsify, a cold literature-review pass classifies each surviving, narrowed, or repaired mechanism as `already_exists`, `incremental_variant`, or `genuinely_open_gap`. Mechanisms that already exist cannot claim novelty or emit experiment proposals.
+7. **Resilient 24/7 routing.** Rotate keys, fall back across providers, isolate revoked keys, and sleep until the earliest refill window.
+8. **Ground every claim.** Search results and dossier citations carry verified `http`/`https` URLs. Beliefs and discoveries with zero grounded URLs stay in `tensions.md` as unverified. Quantitative claims also need a verbatim `evidence_quote` that appears in the cited source text. Prior-art citations are URL-grounded the same way.
+9. **Compress with a separate LLM pass.** Stage 4 merges beliefs, drops near-duplicate analogies, updates matching tensions in place, and writes concrete experiment proposals, with a deterministic fallback if the compressor JSON is invalid. Experiment proposals are emitted only for `incremental_variant` and `genuinely_open_gap` mechanisms.
+10. **Keep engineering evidence in view.** Merged search returns 8 hits by default and reserves slots for non-academic web/docs results. arXiv fetches prefer HTML full text, already-fetched URLs are skipped on later cycles, and DuckDuckGo cools down after repeated HTTP 202 challenges.
 
 ## Components
 
@@ -129,9 +131,9 @@ Atomic `state.json` checkpoints, five living markdown files, archive overflow, a
 
 Context.dev (optional), arXiv Atom API with AND-token queries, DuckDuckGo / OpenAlex / Wikipedia fallback, URL fetcher (arXiv HTML preferred), canonical dedupe, merge routing with reserved engineering/web slots, cross-cycle fetch dedupe, and a per-cycle query budget.
 
-### 4-stage cognitive loop (`research_loop.loop`)
+### Cognitive loop (`research_loop.loop`)
 
-Target → Explore → Falsify → Compress, with per-stage temperatures, keyword `search_queries`, mandatory `where_it_breaks`, quantitative Stage 3 falsification plus `repaired_mechanism`, an LLM compressor, a hard citation gate, verbatim-quote checks for numeric claims, and a code-level URL grounding filter.
+Target → Explore → Falsify → Prior-Art → Compress, with per-stage temperatures, keyword `search_queries`, mandatory `where_it_breaks`, quantitative Stage 3 falsification plus `repaired_mechanism`, a mandatory prior-art gate (`prior_art_enabled`, default on) with a dedicated literature-search budget, frontier rotation (`max_consecutive_same_frontier`, default 2), an LLM compressor, a hard citation gate, verbatim-quote checks for numeric claims, and a code-level URL grounding filter. Mid-cycle crashes resume at `prior_art` or `compress` from `state.json`.
 
 ### CLI
 

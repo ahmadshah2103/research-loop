@@ -110,6 +110,21 @@ class FakeLLM:
                 "belief_shift": True,
                 "tension_resolved": False,
             },
+            "prior_art": {
+                "classification": "genuinely_open_gap",
+                "mechanism": "Lateral inhibition is necessary for sparse reconstruction under this protocol.",
+                "closest_prior_work": "",
+                "closest_prior_urls": [],
+                "delta": "",
+                "checked_queries": [
+                    "lateral inhibition sparse coding",
+                    "sparse coding reconstruction",
+                ],
+                "rationale": (
+                    "Checked prior-art queries found no retrieved work that already solves "
+                    "this exact sparse-coding inhibition gap."
+                ),
+            },
             "repair": {},
         }
 
@@ -133,8 +148,10 @@ class FakeLLM:
             payload = queue.pop(0)
         elif stage == "compress":
             payload = _compress_from_prompt(prompt) or self.default[stage]
-        else:
+        elif stage in self.default:
             payload = self.default[stage]
+        else:
+            payload = self.default["target"]
         if isinstance(payload, str):
             text = payload
         else:
@@ -167,6 +184,8 @@ def _stage_from_system(system: str) -> str:
         return "repair"
     if "stage 4 compressor" in lowered or "compress living beliefs" in lowered:
         return "compress"
+    if "prior-art gate" in lowered or "prior art gate" in lowered:
+        return "prior_art"
     if "cold skeptic" in lowered or "falsifier" in lowered:
         return "falsify"
     if "explore / associate" in lowered:

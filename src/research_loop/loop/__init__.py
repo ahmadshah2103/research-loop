@@ -1,4 +1,4 @@
-"""Four-stage surprise-driven cognitive loop."""
+"""Surprise-driven cognitive loop with a mandatory prior-art gate."""
 
 from research_loop.loop.engine import CognitiveLoop
 from research_loop.loop.jsonutil import extract_json_object, strip_code_fences

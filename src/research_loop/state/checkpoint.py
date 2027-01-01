@@ -6,7 +6,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-VALID_STAGES = ("idle", "target", "explore", "falsify", "compress")
+from research_loop.state.models import FrontierHistory
+
+VALID_STAGES = ("idle", "target", "explore", "falsify", "prior_art", "compress")
 
 
 def _now_iso() -> str:
@@ -22,6 +24,8 @@ class Checkpoint:
     active_tension_id: str | None = None
     last_updated: str = field(default_factory=_now_iso)
     metadata: dict[str, Any] = field(default_factory=dict)
+    frontier_history: list[dict[str, Any]] = field(default_factory=list)
+    consecutive_same_frontier: int = 0
 
     def __post_init__(self) -> None:
         if self.current_stage not in VALID_STAGES:
@@ -32,6 +36,15 @@ class Checkpoint:
             raise ValueError("cycle_number must be >= 0")
         if self.dry_cycles < 0:
             raise ValueError("dry_cycles must be >= 0")
+        if self.consecutive_same_frontier < 0:
+            raise ValueError("consecutive_same_frontier must be >= 0")
+        history = FrontierHistory.from_raw(
+            self.frontier_history,
+            consecutive_same_frontier=self.consecutive_same_frontier,
+        )
+        self.frontier_history = history.to_list()
+        if self.consecutive_same_frontier == 0 and history.consecutive_same_frontier:
+            self.consecutive_same_frontier = history.consecutive_same_frontier
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -42,6 +55,8 @@ class Checkpoint:
             "active_tension_id": self.active_tension_id,
             "last_updated": self.last_updated,
             "metadata": self.metadata,
+            "frontier_history": list(self.frontier_history),
+            "consecutive_same_frontier": self.consecutive_same_frontier,
         }
 
     @classmethod
@@ -62,6 +77,8 @@ class Checkpoint:
             active_tension_id=data.get("active_tension_id"),
             last_updated=str(data.get("last_updated") or _now_iso()),
             metadata=dict(data.get("metadata") or {}),
+            frontier_history=list(data.get("frontier_history") or []),
+            consecutive_same_frontier=int(data.get("consecutive_same_frontier") or 0),
         )
 
     def touch(self) -> None:

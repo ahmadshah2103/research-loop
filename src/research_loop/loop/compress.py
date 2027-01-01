@@ -12,6 +12,7 @@ from research_loop.loop.grounding import (
     record_dropped,
     strip_ungrounded_urls,
 )
+from research_loop.loop.prior_art import PriorArtVerdict
 from research_loop.loop.schemas import (
     Analogy,
     CompressAnalogy,
@@ -57,6 +58,7 @@ class CompressResult:
         self.dropped_urls: list[str] = []
         self.experiment_proposals: list[dict[str, Any]] = []
         self.used_llm: bool = False
+        self.prior_art: dict[str, Any] | None = None
 
 
 def compress_cycle(
@@ -69,6 +71,7 @@ def compress_cycle(
     allowed_urls: set[str] | None = None,
     compressed: CompressOutput | None = None,
     source_texts: dict[str, str] | None = None,
+    prior_art: PriorArtVerdict | None = None,
 ) -> CompressResult:
     allowed = set(allowed_urls or [])
     dropped: list[str] = []
@@ -78,6 +81,7 @@ def compress_cycle(
     plan = compressed if compressed is not None else deterministic_compress_plan(
         store, target=target, explore=explore, falsify=falsify
     )
+    plan = apply_prior_art_to_plan(plan, prior_art)
     applied = apply_compress_plan(
         store,
         plan=plan,
@@ -87,6 +91,7 @@ def compress_cycle(
         allowed=allowed,
         dropped=dropped,
         source_texts=texts,
+        prior_art=prior_art,
     )
     record_dropped(dropped, where="compress")
 
@@ -104,6 +109,7 @@ def compress_cycle(
     result.dropped_urls = _unique(dropped)
     result.experiment_proposals = [item.to_dict() for item in applied.experiment_proposals]
     result.used_llm = compressed is not None
+    result.prior_art = prior_art.to_dict() if prior_art is not None else None
     return result
 
 
@@ -228,11 +234,13 @@ def apply_compress_plan(
     allowed: set[str],
     dropped: list[str],
     source_texts: dict[str, str] | None = None,
+    prior_art: PriorArtVerdict | None = None,
 ) -> _Applied:
     applied = _Applied()
     surviving = falsify.verdict in {"survives", "narrowed"}
     texts = dict(source_texts or {})
     preexisting_belief_ids = {entry.id for entry in store.read_entries("beliefs")}
+    novelty_blocked = bool(prior_art and prior_art.novelty_blocked)
 
     if falsify.verdict == "falsified":
         _write_dead_ends(store, plan, target, falsify, allowed, dropped, texts)
@@ -243,7 +251,11 @@ def apply_compress_plan(
         wrote_belief = _write_beliefs(
             store, plan, target, falsify, allowed, dropped, texts
         )
-        wrote_discovery = _write_discoveries(store, plan, falsify, allowed, dropped, texts)
+        wrote_discovery = False
+        if not novelty_blocked:
+            wrote_discovery = _write_discoveries(
+                store, plan, falsify, allowed, dropped, texts, prior_art=prior_art
+            )
         applied.belief_shift = wrote_belief
         if falsify.verdict == "narrowed" and wrote_belief:
             _supersede_matching_beliefs(
@@ -266,22 +278,52 @@ def apply_compress_plan(
     if falsify.verdict != "falsified":
         _write_analogies(store, plan, falsify, allowed, dropped)
 
+    if prior_art is not None and not prior_art.skipped:
+        _record_prior_art_notes(store, prior_art, allowed, dropped)
+
     grounded_proposals: list[ExperimentProposal] = []
-    for proposal in plan.experiment_proposals:
-        sources, drop = filter_url_list(list(proposal.sources), allowed)
-        dropped.extend(drop)
-        grounded_proposals.append(
-            ExperimentProposal(
-                setup=proposal.setup,
-                metric=proposal.metric,
-                threshold=proposal.threshold,
-                falsification_condition=proposal.falsification_condition,
-                sources=sources,
-            )
+    allow_proposals = prior_art is None or prior_art.allows_experiment_proposal
+    if allow_proposals:
+        candidates = list(plan.experiment_proposals) or _fallback_proposals(
+            target, falsify, list(falsify.sources)
         )
-    applied.experiment_proposals = grounded_proposals or _fallback_proposals(
-        target, falsify, list(falsify.sources)
-    )
+        for proposal in candidates:
+            sources, drop = filter_url_list(list(proposal.sources), allowed)
+            dropped.extend(drop)
+            quote = (proposal.evidence_quote or "").strip()
+            blob = " ".join(
+                part
+                for part in (
+                    proposal.setup,
+                    proposal.metric,
+                    proposal.threshold,
+                    proposal.falsification_condition,
+                )
+                if part
+            )
+            if quote:
+                grounded, _reason = quantitative_claim_is_grounded(
+                    blob,
+                    evidence_quote=quote,
+                    sources=sources,
+                    source_texts=texts,
+                )
+                if not grounded:
+                    continue
+            grounded_proposals.append(
+                ExperimentProposal(
+                    setup=proposal.setup,
+                    metric=proposal.metric,
+                    threshold=proposal.threshold,
+                    falsification_condition=proposal.falsification_condition,
+                    sources=sources,
+                    evidence_quote=quote,
+                    prior_art_classification=(
+                        prior_art.classification if prior_art and not prior_art.skipped else ""
+                    ),
+                )
+            )
+    applied.experiment_proposals = grounded_proposals
     return applied
 
 
@@ -338,17 +380,19 @@ def _write_beliefs(
                 reason=reason,
             )
             continue
+        statement = content
+        metadata = {
+            "status": "active",
+            "sources": sources,
+            "from_verdict": falsify.verdict,
+            "action": belief.action,
+            "evidence_quote": quote,
+        }
         store.add_entry(
             "beliefs",
-            content,
+            statement,
             entry_id=new_entry_id("bel"),
-            metadata={
-                "status": "active",
-                "sources": sources,
-                "from_verdict": falsify.verdict,
-                "action": belief.action,
-                "evidence_quote": quote,
-            },
+            metadata=metadata,
         )
         wrote = True
     return wrote
@@ -361,6 +405,7 @@ def _write_discoveries(
     allowed: set[str],
     dropped: list[str],
     source_texts: dict[str, str],
+    prior_art: PriorArtVerdict | None = None,
 ) -> bool:
     if falsify.verdict != "survives":
         return False
@@ -396,15 +441,22 @@ def _write_discoveries(
                 reason=reason,
             )
             continue
+        annotated = _annotate_prior_art(content, prior_art)
         store.add_entry(
             "discoveries",
-            content,
+            annotated,
             entry_id=new_entry_id("dis"),
             metadata={
                 "status": "active",
                 "sources": sources,
                 "pinned": False,
                 "evidence_quote": quote,
+                "prior_art_classification": (
+                    prior_art.classification if prior_art and not prior_art.skipped else ""
+                ),
+                "closest_prior_work": (
+                    prior_art.closest_prior_work if prior_art and not prior_art.skipped else ""
+                ),
             },
         )
         wrote = True
@@ -873,6 +925,106 @@ def _fallback_proposals(
             sources=list(sources),
         )
     ]
+
+
+def apply_prior_art_to_plan(
+    plan: CompressOutput,
+    prior_art: PriorArtVerdict | None,
+) -> CompressOutput:
+    """Strip novelty claims and experiment proposals when prior art already exists."""
+    if prior_art is None or prior_art.skipped:
+        return plan
+    if prior_art.novelty_blocked:
+        plan.discoveries = []
+        plan.experiment_proposals = []
+        return plan
+    annotated: list[CompressDiscovery] = []
+    for discovery in plan.discoveries:
+        annotated.append(
+            CompressDiscovery(
+                statement=_annotate_prior_art(discovery.statement, prior_art),
+                sources=list(discovery.sources),
+                evidence_quote=discovery.evidence_quote,
+            )
+        )
+    plan.discoveries = annotated
+    return plan
+
+
+def _annotate_prior_art(statement: str, prior_art: PriorArtVerdict | None) -> str:
+    if prior_art is None or prior_art.skipped:
+        return statement
+    marker = f"Prior-art: {prior_art.classification}"
+    if marker.lower() in (statement or "").lower():
+        return statement
+    extra = [marker]
+    if prior_art.closest_prior_work:
+        extra.append(f"Closest prior work: {prior_art.closest_prior_work}")
+    if prior_art.closest_prior_urls:
+        extra.append("Prior-art URLs: " + ", ".join(prior_art.closest_prior_urls))
+    if prior_art.delta:
+        extra.append(f"Delta: {prior_art.delta}")
+    if prior_art.checked_queries:
+        extra.append("Checked queries: " + "; ".join(prior_art.checked_queries))
+    return (statement or "").rstrip() + "\n" + "\n".join(extra)
+
+
+def _prior_art_note(prior_art: PriorArtVerdict) -> str:
+    urls = ", ".join(prior_art.closest_prior_urls) or "no grounded URL recorded"
+    queries = "; ".join(prior_art.checked_queries) or "none"
+    work = prior_art.closest_prior_work or "existing prior work"
+    return (
+        f"Prior-art already exists for: {prior_art.mechanism}\n"
+        f"Existing work: {work}\n"
+        f"Sources: {urls}\n"
+        f"Checked queries: {queries}\n"
+        f"Novelty claim blocked; do not reinvent this mechanism."
+    )
+
+
+def _record_prior_art_notes(
+    store: StateStore,
+    prior_art: PriorArtVerdict,
+    allowed: set[str],
+    dropped: list[str],
+) -> None:
+    if prior_art.classification != "already_exists":
+        return
+    content = _prior_art_note(prior_art)
+    content, drop = strip_ungrounded_urls(content, allowed)
+    dropped.extend(drop)
+    sources, drop_src = filter_url_list(list(prior_art.closest_prior_urls), allowed)
+    dropped.extend(drop_src)
+    store.add_entry(
+        "dead_ends",
+        content,
+        entry_id=new_entry_id("ded"),
+        metadata={
+            "status": "resolved",
+            "what_killed_it": (
+                f"Prior-art already exists: {prior_art.closest_prior_work or 'retrieved literature'}"
+            ),
+            "sources": sources,
+            "prior_art_classification": "already_exists",
+            "closest_prior_work": prior_art.closest_prior_work,
+            "checked_queries": list(prior_art.checked_queries),
+        },
+    )
+    store.add_entry(
+        "beliefs",
+        (
+            f"Known prior art: {prior_art.closest_prior_work or prior_art.mechanism}. "
+            f"Do not reinvent this mechanism."
+        ),
+        entry_id=new_entry_id("bel"),
+        metadata={
+            "status": "active",
+            "sources": sources,
+            "prior_art_classification": "already_exists",
+            "closest_prior_work": prior_art.closest_prior_work,
+            "prior_art_audit": True,
+        },
+    )
 
 
 def merge_llm_plan_with_stage_defaults(

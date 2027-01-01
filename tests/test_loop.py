@@ -119,6 +119,7 @@ def test_full_multi_cycle_run(tmp_path: Path) -> None:
     assert stages.count("target") == 2
     assert stages.count("explore") == 2
     assert stages.count("falsify") == 2
+    assert stages.count("prior_art") == 2
     assert stages.count("compress") == 2
 
 
@@ -282,7 +283,7 @@ def test_crash_after_explore_resumes_at_falsify(tmp_path: Path) -> None:
     )
     resumed.run_cycle()
     resumed_stages = [call["stage"] for call in resumed_llm.calls]
-    assert resumed_stages == ["falsify", "compress"]
+    assert resumed_stages == ["falsify", "prior_art", "compress"]
     done = StateStore(workspace).load_checkpoint()
     assert done.current_stage == "idle"
     assert done.cycle_number == 1
