@@ -8,7 +8,7 @@ The UI is TypeScript + React. The window is a Tauri v2 app. Both talk to the loc
 
 - Node.js 20+
 - Rust stable (`rustup`)
-- Python 3.11+ with `research-loop` installed, including the `serve` command from the v0.5 backend
+- Python 3.11+ with `research-loop` installed, including the `serve` command from the v0.7 backend
 - Tauri system libraries for your OS ([official prerequisites](https://v2.tauri.app/start/prerequisites/))
 
 Linux (Debian/Ubuntu):

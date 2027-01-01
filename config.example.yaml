@@ -5,6 +5,7 @@ providers:
     model: gemini-3.5-flash-lite
     api_keys:
       # Comma-separated GEMINI_API_KEYS is split automatically.
+      # Singular GEMINI_API_KEY is accepted as a fallback.
       - ${GEMINI_API_KEYS}
     rpm: 15
     rpd: 1500
@@ -43,10 +44,10 @@ state:
       max_bytes: 5120
     analogies:
       max_items: 16
-      max_bytes: 4096
+      max_bytes: 16384
     dead_ends:
       max_items: 16
-      max_bytes: 5120
+      max_bytes: 16384
     discoveries:
       max_items: 20
       max_bytes: 6144

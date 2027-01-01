@@ -17,7 +17,7 @@ from research_loop.search.urls import is_http_url
 
 ATOM_NS = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
 DEFAULT_BASE_URL = "https://export.arxiv.org/api/query"
-DEFAULT_USER_AGENT = "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)"
+DEFAULT_USER_AGENT = "research-loop/0.7 (https://github.com/ahmadshah2103/research-loop)"
 _FIELD_PREFIX_RE = re.compile(r"\b(?:ti|au|abs|co|jr|cat|rn|all|id):", re.IGNORECASE)
 _TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_\-]*")
 _STOPWORDS = {

@@ -100,7 +100,8 @@ def test_stage_payloads_mark_cognitive_phase(tmp_path: Path) -> None:
     assert '"cognitive_phase": "optimistic"' in by_stage["explore"]["prompt"]
     assert '"cognitive_phase": "skeptical"' in by_stage["falsify"]["prompt"]
     assert '"cognitive_phase": "skeptical"' in by_stage["prior_art"]["prompt"]
-    assert '"cognitive_phase": "skeptical"' in by_stage["compress"]["prompt"]
+    compress_prompt = by_stage["compress"]["prompt"]
+    assert '"cognitive_phase":"skeptical"' in compress_prompt or '"cognitive_phase": "skeptical"' in compress_prompt
     explore_system = by_stage["explore"]["system"].lower()
     assert "optimistic" in explore_system
     assert "falsify" in explore_system  # instruction not to falsify during ideation

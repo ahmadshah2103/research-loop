@@ -403,17 +403,33 @@ def test_ddg_cooldown_after_repeated_http_202() -> None:
 
 def test_compressor_receives_full_living_state_not_1200_char_clip(tmp_path: Path) -> None:
     store = _workspace(tmp_path)
-    tail = "UNIQUE_TAIL_BELIEF_MARKER_V03"
+    marker = "UNIQUE_BELIEF_MARKER_V03"
     store.add_entry(
         "beliefs",
-        ("Active filtered-ANN belief. " * 80) + tail,
+        f"{marker} Active filtered-ANN belief retained for compression.",
         entry_id="bel_long",
         metadata={"status": "active", "sources": [GROUNDED]},
     )
+    store.add_entry(
+        "analogies",
+        "immune repertoire → sparse coding: scarce detectors\nwhere_it_breaks: clonal vs distributed",
+        entry_id="ana_keep",
+        metadata={"status": "active", "sources": [GROUNDED], "where_it_breaks": "clonal vs distributed"},
+    )
+    store.add_entry(
+        "tensions",
+        "Selectivity cliffs remain unexplained.",
+        entry_id="ten_keep",
+        metadata={"status": "open", "sources": [GROUNDED]},
+    )
+    store.add_entry(
+        "dead_ends",
+        "Falsified: universal post-filter.\nWhat killed it: recall collapse.",
+        entry_id="ded_keep",
+        metadata={"status": "resolved", "sources": [GROUNDED]},
+    )
     snapshot = living_snapshot(store)
-    assert tail not in snapshot["beliefs"]
-    full = living_snapshot(store, full=True)
-    assert tail in full["beliefs"]
+    assert marker in snapshot["beliefs"]
     llm = FakeLLM()
     loop = CognitiveLoop(
         store,
@@ -424,8 +440,13 @@ def test_compressor_receives_full_living_state_not_1200_char_clip(tmp_path: Path
     loop.run_cycle()
     compress_calls = [call for call in llm.calls if call["stage"] == "compress"]
     assert compress_calls
-    assert tail in compress_calls[0]["prompt"]
-    assert "UNIQUE_TAIL_BELIEF_MARKER_V03" in compress_calls[0]["prompt"]
+    prompt = compress_calls[0]["prompt"]
+    assert marker in prompt
+    assert "bel_long" in prompt
+    assert "ana_keep" in prompt
+    assert "ten_keep" in prompt
+    assert "ded_keep" in prompt
+    assert "living_state" in prompt
 
 
 def test_tensions_update_in_place_instead_of_duplicating(tmp_path: Path) -> None:

@@ -792,6 +792,42 @@ def _supersede_matching_beliefs(
             store.update_entry("beliefs", entry.id, metadata=metadata)
 
 
+COMPRESS_ENTRY_CHARS = 720
+COMPRESS_EVIDENCE_CHARS = 480
+COMPRESS_PAGE_CHARS = 800
+
+
+def compact_living_snapshot(
+    store: StateStore,
+    *,
+    max_chars: int = COMPRESS_ENTRY_CHARS,
+) -> dict[str, list[dict[str, Any]]]:
+    """Structured living-state deltas for Stage 4, with bounded excerpts.
+
+    Every belief, tension, analogy, dead end, and discovery is retained as a
+    record. Only the body text is excerpted so compression stays token-cheap.
+    """
+    snapshot: dict[str, list[dict[str, Any]]] = {}
+    for name in ("beliefs", "tensions", "analogies", "dead_ends", "discoveries"):
+        rows: list[dict[str, Any]] = []
+        for entry in store.read_entries(name):
+            content = entry.content.strip()
+            excerpt = content if len(content) <= max_chars else content[: max_chars - 1].rstrip() + "…"
+            sources = entry.metadata.get("sources") or []
+            if not isinstance(sources, list):
+                sources = [sources]
+            rows.append(
+                {
+                    "id": entry.id,
+                    "status": str(entry.metadata.get("status") or ""),
+                    "sources": [str(item) for item in sources if str(item).strip()][:6],
+                    "excerpt": excerpt,
+                }
+            )
+        snapshot[name] = rows
+    return snapshot
+
+
 def living_snapshot(
     store: StateStore,
     *,

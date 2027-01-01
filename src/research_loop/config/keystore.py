@@ -109,7 +109,7 @@ def public_key_status(path: Path | None = None) -> list[dict[str, Any]]:
                 "provider": name,
                 "configured": bool(keys),
                 "key_count": len(keys),
-                "masked_preview": preview,
+                "masked_preview": preview or None,
             }
         )
     return rows

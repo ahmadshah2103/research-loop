@@ -28,6 +28,14 @@ _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _VALID_TYPES = {"gemini", "openai_compatible"}
 _VALID_RPD_RESET = {"utc_midnight", "pacific_midnight", "rolling_24h"}
 _VALID_SEARCH_ADAPTERS = {"context_dev", "arxiv", "open_web"}
+# Plural names stay canonical; singular forms are accepted as onboarding fallbacks.
+_ENV_ALIASES: dict[str, tuple[str, ...]] = {
+    "GEMINI_API_KEYS": ("GEMINI_API_KEY",),
+    "GEMINI_API_KEY": ("GEMINI_API_KEYS",),
+    "OPENAI_API_KEYS": ("OPENAI_API_KEY", "OPENAI_COMPAT_API_KEYS"),
+    "OPENAI_API_KEY": ("OPENAI_API_KEYS", "OPENAI_COMPAT_API_KEYS"),
+    "OPENAI_COMPAT_API_KEYS": ("OPENAI_API_KEYS", "OPENAI_API_KEY"),
+}
 
 
 class ConfigError(ValueError):
@@ -41,9 +49,10 @@ def interpolate_env(value: Any, environ: dict[str, str] | None = None) -> Any:
 
         def _replace(match: re.Match[str]) -> str:
             name = match.group(1)
-            if name not in env:
+            resolved = _lookup_env(name, env)
+            if resolved is None:
                 raise ConfigError(f"Environment variable {name} is not set")
-            return env[name]
+            return resolved
 
         return _ENV_PATTERN.sub(_replace, value)
     if isinstance(value, list):
@@ -53,10 +62,35 @@ def interpolate_env(value: Any, environ: dict[str, str] | None = None) -> Any:
     return value
 
 
+def _lookup_env(name: str, env: dict[str, str]) -> str | None:
+    if name in env and str(env[name]).strip():
+        return env[name]
+    for alias in _ENV_ALIASES.get(name, ()):
+        if alias in env and str(env[alias]).strip():
+            return env[alias]
+    if name in env:
+        return env[name]
+    return None
+
+
 def _split_keys(raw: str | None) -> list[str]:
     if not raw:
         return []
     return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def gemini_keys_from_env(environ: dict[str, str]) -> list[str]:
+    """Return Gemini keys from GEMINI_API_KEYS, falling back to GEMINI_API_KEY."""
+    return _split_keys(environ.get("GEMINI_API_KEYS") or environ.get("GEMINI_API_KEY"))
+
+
+def openai_keys_from_env(environ: dict[str, str]) -> list[str]:
+    """Return OpenAI-compatible keys from plural env vars, then OPENAI_API_KEY."""
+    return _split_keys(
+        environ.get("OPENAI_API_KEYS")
+        or environ.get("OPENAI_COMPAT_API_KEYS")
+        or environ.get("OPENAI_API_KEY")
+    )
 
 
 def _as_keys(value: Any) -> list[str]:
@@ -125,7 +159,7 @@ def _provider_from_mapping(raw: dict[str, Any], index: int) -> ProviderConfig:
 
 def _providers_from_env(environ: dict[str, str]) -> list[ProviderConfig]:
     providers: list[ProviderConfig] = []
-    gemini_keys = _split_keys(environ.get("GEMINI_API_KEYS"))
+    gemini_keys = gemini_keys_from_env(environ)
     if gemini_keys:
         providers.append(
             ProviderConfig(
@@ -139,9 +173,7 @@ def _providers_from_env(environ: dict[str, str]) -> list[ProviderConfig]:
                 rpd_reset="pacific_midnight",
             )
         )
-    openai_keys = _split_keys(
-        environ.get("OPENAI_API_KEYS") or environ.get("OPENAI_COMPAT_API_KEYS")
-    )
+    openai_keys = openai_keys_from_env(environ)
     if openai_keys:
         providers.append(
             ProviderConfig(
@@ -165,10 +197,8 @@ def _optional_int(value: str | None) -> int | None:
 
 
 def _merge_env_keys(providers: list[ProviderConfig], environ: dict[str, str]) -> None:
-    gemini_keys = _split_keys(environ.get("GEMINI_API_KEYS"))
-    openai_keys = _split_keys(
-        environ.get("OPENAI_API_KEYS") or environ.get("OPENAI_COMPAT_API_KEYS")
-    )
+    gemini_keys = gemini_keys_from_env(environ)
+    openai_keys = openai_keys_from_env(environ)
     groq_keys = _split_keys(environ.get("GROQ_API_KEY") or environ.get("GROQ_API_KEYS"))
     for provider in providers:
         if provider.type == "gemini":
@@ -381,7 +411,7 @@ def _parse_search(raw: Any, env: dict[str, str]) -> SearchConfig:
             ),
             user_agent=str(
                 data.get("user_agent")
-                or "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)"
+                or "research-loop/0.7 (https://github.com/ahmadshah2103/research-loop)"
             ),
             max_retry_wait_seconds=float(data.get("max_retry_wait_seconds", 5.0)),
             mode=str(data.get("mode") or "merge"),

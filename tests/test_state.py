@@ -270,7 +270,10 @@ def test_default_store_caps_match_compact_defaults(tmp_path: Path) -> None:
         assert store.caps[name].max_items == cap.max_items
         assert store.caps[name].max_bytes == cap.max_bytes
         assert 15 <= store.caps[name].max_items <= 20
-        assert 4_096 <= store.caps[name].max_bytes <= 8_192
+        if name in {"analogies", "dead_ends"}:
+            assert store.caps[name].max_bytes >= 16_384
+        else:
+            assert 4_096 <= store.caps[name].max_bytes <= 8_192
 
 
 def test_checkpoint_invalid_stage_rejected() -> None:

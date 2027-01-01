@@ -13,6 +13,7 @@ export type ConnectionMode = "live" | "preview" | "offline";
 export interface HealthResponse {
   status: string;
   version?: string;
+  python_version?: string;
   daemon?: boolean;
 }
 
@@ -96,10 +97,21 @@ export interface ProjectTelemetry {
   last_error: string | null;
 }
 
+export interface LivingFiles {
+  beliefs: string;
+  tensions: string;
+  analogies: string;
+  dead_ends: string;
+  discoveries: string;
+  report: string;
+}
+
 export interface ProjectDetail extends ProjectSummary {
   goal: string;
   constraints: string;
   seed_questions: string[];
+  max_cycles?: number | null;
+  created_at?: string | null;
   telemetry: ProjectTelemetry;
   searches: SearchHit[];
   beliefs: KnowledgeEntry[];
@@ -108,6 +120,7 @@ export interface ProjectDetail extends ProjectSummary {
   dead_ends: KnowledgeEntry[];
   discoveries: KnowledgeEntry[];
   report: string;
+  living?: LivingFiles;
 }
 
 export interface DaemonStatus {
@@ -131,6 +144,9 @@ export interface Escalation {
   reason: string;
   status: EscalationStatus;
   created_at: string;
+  payload?: Record<string, unknown>;
+  resolved_at?: string | null;
+  decision?: EscalationDecision | null;
 }
 
 export interface EscalationsResponse {
