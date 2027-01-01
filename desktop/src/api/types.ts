@@ -1,0 +1,162 @@
+export const PROJECT_STATUSES = [
+  "running",
+  "paused",
+  "stopped",
+  "errored",
+  "completed",
+] as const;
+
+export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
+
+export type ConnectionMode = "live" | "preview" | "offline";
+
+export interface HealthResponse {
+  status: string;
+  version?: string;
+  daemon?: boolean;
+}
+
+export interface ProviderKeyStatus {
+  provider: string;
+  configured: boolean;
+  key_count: number;
+  masked_preview: string | null;
+}
+
+export interface KeysResponse {
+  providers: ProviderKeyStatus[];
+}
+
+export interface SaveKeysRequest {
+  provider: string;
+  api_keys: string[];
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  topic: string;
+  status: ProjectStatus;
+  current_cycle: number;
+  current_stage: string;
+  elapsed_seconds: number;
+  tokens_burned: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_requests: number;
+  failed_requests: number;
+  error_rate: number;
+  last_error: string | null;
+  blockers: string[];
+  updated_at: string;
+}
+
+export interface ProjectsResponse {
+  projects: ProjectSummary[];
+}
+
+export interface CreateProjectRequest {
+  name: string;
+  topic: string;
+  goal: string;
+  constraints?: string;
+  seed_questions?: string[];
+  max_cycles?: number;
+}
+
+export interface SearchHit {
+  cycle: number;
+  query: string;
+  provider: string;
+  url: string;
+  title: string;
+  timestamp: string;
+}
+
+export interface KnowledgeEntry {
+  id: string;
+  title: string;
+  body: string;
+  timestamp?: string;
+  urls: string[];
+  meta: Record<string, string>;
+}
+
+export interface ProjectTelemetry {
+  status: ProjectStatus;
+  current_cycle: number;
+  current_stage: string;
+  elapsed_seconds: number;
+  tokens_burned: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_requests: number;
+  failed_requests: number;
+  error_rate: number;
+  last_error: string | null;
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  goal: string;
+  constraints: string;
+  seed_questions: string[];
+  telemetry: ProjectTelemetry;
+  searches: SearchHit[];
+  beliefs: KnowledgeEntry[];
+  tensions: KnowledgeEntry[];
+  analogies: KnowledgeEntry[];
+  dead_ends: KnowledgeEntry[];
+  discoveries: KnowledgeEntry[];
+  report: string;
+}
+
+export interface DaemonStatus {
+  running: boolean;
+  spawned_by_app: boolean;
+  binary: string | null;
+  message: string;
+}
+
+export const ESCALATION_STATUSES = ["pending", "approved", "denied"] as const;
+
+export type EscalationStatus = (typeof ESCALATION_STATUSES)[number];
+
+export type EscalationDecision = "approve" | "deny";
+
+export interface Escalation {
+  id: string;
+  project_id: string | null;
+  action: string;
+  caller: string;
+  reason: string;
+  status: EscalationStatus;
+  created_at: string;
+}
+
+export interface EscalationsResponse {
+  escalations: Escalation[];
+}
+
+export interface ResolveEscalationRequest {
+  decision: EscalationDecision;
+}
+
+export const KEY_PROVIDERS = [
+  {
+    id: "gemini",
+    label: "Gemini",
+    hint: "Comma-separated keys rotate automatically. Required to run cycles.",
+  },
+  {
+    id: "openai_compat",
+    label: "OpenAI-compatible",
+    hint: "Fallback keys for OpenAI, OpenRouter, Groq, or any compatible endpoint.",
+  },
+  {
+    id: "context_dev",
+    label: "Context.dev",
+    hint: "Optional grounded web search. arXiv and open-web search still work without it.",
+  },
+] as const;
+
+export type KeyProviderId = (typeof KEY_PROVIDERS)[number]["id"];
