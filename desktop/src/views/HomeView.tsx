@@ -102,12 +102,12 @@ export function HomeView({
                 <tr>
                   <th>Status</th>
                   <th>Topic</th>
-                  <th>Cycle</th>
-                  <th>Time</th>
-                  <th>Tokens</th>
-                  <th>Error rate</th>
+                  <th className="col-secondary">Cycle</th>
+                  <th className="col-secondary">Time</th>
+                  <th className="col-secondary">Tokens</th>
+                  <th className="col-secondary">Error rate</th>
                   <th>Blockers</th>
-                  <th>Quick Action</th>
+                  <th className="col-action">Quick Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -120,15 +120,24 @@ export function HomeView({
                         <StatusDot status={project.status} />
                       </td>
                       <td>
-                        <div className="project-name">
-                          <strong>{project.name}</strong>
-                          <span>{project.topic || "No topic yet"}</span>
-                        </div>
+                        <button
+                          type="button"
+                          className="project-name-btn"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onOpen(project.id);
+                          }}
+                        >
+                          <span className="project-name">
+                            <strong>{project.name}</strong>
+                            <span>{project.topic || "No topic yet"}</span>
+                          </span>
+                        </button>
                       </td>
-                      <td className="mono">{project.current_cycle}</td>
-                      <td className="mono">{formatElapsed(project.elapsed_seconds)}</td>
-                      <td className="mono">{formatTokens(project.tokens_burned)}</td>
-                      <td className="mono">{formatErrorRate(project.error_rate)}</td>
+                      <td className="mono col-secondary">{project.current_cycle}</td>
+                      <td className="mono col-secondary">{formatElapsed(project.elapsed_seconds)}</td>
+                      <td className="mono col-secondary">{formatTokens(project.tokens_burned)}</td>
+                      <td className="mono col-secondary">{formatErrorRate(project.error_rate)}</td>
                       <td className="mono">
                         {project.blockers.length > 0 ? (
                           <span className="blocker-count">{project.blockers.length}</span>
@@ -136,7 +145,7 @@ export function HomeView({
                           <span className="faint">0</span>
                         )}
                       </td>
-                      <td>
+                      <td className="col-action">
                         <div className="row-actions">
                           {action === "start" ? (
                             <ActionButton

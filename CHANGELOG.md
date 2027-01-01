@@ -4,6 +4,7 @@ All notable changes to `research-loop` are documented here.
 
 ## Unreleased
 
+- Fix desktop UX: trap focus in Settings/Engine drawers, keep project rows keyboard-accessible, and stop narrow layouts from clipping sidebar projects, table actions, tabs, and 12px labels.
 - Bundle a standalone `research-loop serve` sidecar in desktop releases so the Tauri app can start the local engine without a separate Python install.
 - Auto-start or attach to the localhost engine on desktop launch, keep owned processes tied to the app lifetime, and add engine status, restart, and log UX.
 - Add a first-run API key panel that validates keys, runs doctor, and then opens project creation.
