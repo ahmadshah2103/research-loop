@@ -1,2 +1,110 @@
 # research-loop
-24/7 autonomous research engine with multi-key API rotation and surprise-driven discovery
+
+24/7 autonomous research engine for people without large local GPUs. It rotates Gemini API keys first, falls back across OpenAI-compatible providers, and sleeps cleanly until quota refill instead of crashing or busy-looping. The long-term goal is an engine that *discovers* — following surprise and prediction error — rather than turning into an infinite scraper.
+
+## Vision
+
+Most "autonomous research" agents either burn a single API key until it rate-limits, or they wander a topic graph forever. `research-loop` is built to run unattended:
+
+- Stay within free-tier and multi-key budgets.
+- Keep a compact living memory so day 30 looks like day 1.
+- Prefer anomalies, contradictions, and failed predictions over popular topics.
+
+Milestone 1 ships the substrate: a resilient LLM key-pool router and a crash-safe research state store. Milestone 2 will add the cognitive loop (Explorer / Associator, Cold Skeptic / Falsifier, Compressor), search adapters, and CLI.
+
+## Design principles
+
+1. **Follow surprise, not topics.** Living state stays in size-capped markdown: `beliefs.md`, `tensions.md`, `analogies.md`, `dead_ends.md`, `discoveries.md`, plus `archive/`.
+2. **Separate generating from judging.** Distinct LLM passes per cycle so the same model is never asked to invent and then bless its own ideas.
+3. **Aggressive compression (Day 30 = Day 1).** Hard item and byte caps on living files; overflow moves to `archive/` so nothing is lost.
+4. **Dry-vein / stagnation breaker.** `state.json` tracks consecutive cycles without a belief shift or tension resolution (`dry_cycles`).
+5. **Resilient 24/7 routing.** Rotate keys, fall back across providers, isolate revoked keys, and sleep until the earliest refill window.
+
+## Milestone 1 components
+
+### Key pool router (`research_loop.router`)
+
+- Typed `LLMRequest` / `LLMResponse` / `ProviderAdapter` interface (system prompt, messages, temperature, max tokens, optional JSON mode).
+- **Gemini adapter** over the Generative Language REST API (`httpx`, no vendor SDK). Parses `429`, `Retry-After` (seconds or HTTP-date), daily vs per-minute quota, `401`/`403`, and `5xx`.
+- **OpenAI-compatible adapter** with arbitrary `base_url` and extra headers (OpenAI, OpenRouter, Groq, Cerebras, local Ollama, …), including `x-ratelimit-reset-*`.
+- Multiple keys per provider, ordered provider fallback, sliding-window RPM, configurable RPD reset (UTC midnight or rolling 24h), and per-key cooldowns.
+- Hot-switch to the next eligible key on quota or transient errors. Bad keys are disabled without taking down the pool.
+- When every key is exhausted, compute the earliest refill timestamp and sleep via injectable `clock_fn` / `sleep_fn`. A clear error is raised only if no keys are configured or every key is permanently disabled.
+
+### State store (`research_loop.state`)
+
+- Workspace with atomic `state.json` (`cycle_number`, `current_stage`, `dry_cycles`, `daily_counts`, `active_tension_id`, `last_updated`, metadata).
+- Five living markdown files plus `archive/` for overflow.
+- Every write goes to a same-directory temp file, `flush` + `os.fsync()`, then `os.replace()`.
+- Deterministic markdown entries (id, timestamp, content, metadata) that round-trip through parse/render.
+- Adding or updating entries enforces `max_items` and `max_bytes`; overflow is archived before the living file is replaced.
+
+## Configuration
+
+YAML supports `${ENV_VAR}` interpolation. Keys can also come from the environment.
+
+```yaml
+providers:
+  - name: gemini
+    type: gemini
+    priority: 0
+    model: gemini-2.0-flash
+    api_keys:
+      - ${GEMINI_API_KEY_1}
+      - ${GEMINI_API_KEY_2}
+    rpm: 15
+    rpd: 1500
+    rpd_reset: utc_midnight   # or rolling_24h
+    timeout_seconds: 60
+
+  - name: groq
+    type: openai_compatible
+    priority: 1
+    base_url: https://api.groq.com/openai/v1
+    model: llama-3.3-70b-versatile
+    api_keys:
+      - ${GROQ_API_KEY}
+    extra_headers: {}
+    rpm: 30
+    rpd: 1000
+    rpd_reset: utc_midnight
+
+state:
+  workspace_dir: ./workspace
+  caps:
+    beliefs: { max_items: 40, max_bytes: 24576 }
+    tensions: { max_items: 30, max_bytes: 16384 }
+    analogies: { max_items: 30, max_bytes: 16384 }
+    dead_ends: { max_items: 40, max_bytes: 16384 }
+    discoveries: { max_items: 50, max_bytes: 32768 }
+
+router:
+  default_cooldown_seconds: 60
+  transient_cooldown_seconds: 5
+```
+
+Environment fallbacks (comma-separated keys):
+
+- `GEMINI_API_KEYS`, `GEMINI_MODEL`
+- `OPENAI_API_KEYS` or `OPENAI_COMPAT_API_KEYS`, `OPENAI_BASE_URL`, `OPENAI_MODEL`
+- `RESEARCH_LOOP_CONFIG` — path to a YAML file
+
+API keys are masked in logs, `repr()`, and error messages.
+
+See [`config.example.yaml`](config.example.yaml).
+
+## Development
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+ruff check src tests
+pytest
+```
+
+Python 3.11+ is required. Runtime dependencies are `httpx` and `pyyaml`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -1,0 +1,249 @@
+"""Load research-loop configuration from YAML and environment variables."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from research_loop.config.models import (
+    AppConfig,
+    ProviderConfig,
+    ProviderType,
+    RouterConfig,
+    RpdReset,
+    StateConfig,
+    parse_caps,
+)
+from research_loop.config.secrets import redact_secrets
+
+_ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_VALID_TYPES = {"gemini", "openai_compatible"}
+_VALID_RPD_RESET = {"utc_midnight", "rolling_24h"}
+
+
+class ConfigError(ValueError):
+    """Raised when configuration is missing or invalid."""
+
+
+def interpolate_env(value: Any, environ: dict[str, str] | None = None) -> Any:
+    """Recursively replace ``${VAR}`` placeholders using *environ* (default: os.environ)."""
+    env = os.environ if environ is None else environ
+    if isinstance(value, str):
+
+        def _replace(match: re.Match[str]) -> str:
+            name = match.group(1)
+            if name not in env:
+                raise ConfigError(f"Environment variable {name} is not set")
+            return env[name]
+
+        return _ENV_PATTERN.sub(_replace, value)
+    if isinstance(value, list):
+        return [interpolate_env(item, env) for item in value]
+    if isinstance(value, dict):
+        return {k: interpolate_env(v, env) for k, v in value.items()}
+    return value
+
+
+def _split_keys(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _as_keys(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return _split_keys(value)
+    if isinstance(value, list):
+        keys: list[str] = []
+        for item in value:
+            if item is None:
+                continue
+            text = str(item).strip()
+            if text:
+                keys.append(text)
+        return keys
+    raise ConfigError("api_keys must be a string or list of strings")
+
+
+def _provider_from_mapping(raw: dict[str, Any], index: int) -> ProviderConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError(f"providers[{index}] must be a mapping")
+    ptype = str(raw.get("type", "")).strip()
+    if ptype not in _VALID_TYPES:
+        raise ConfigError(
+            f"providers[{index}] has unsupported type {ptype!r}; "
+            "expected 'gemini' or 'openai_compatible'"
+        )
+    name = str(raw.get("name") or ptype).strip()
+    rpd_reset = str(raw.get("rpd_reset") or "utc_midnight")
+    if rpd_reset not in _VALID_RPD_RESET:
+        raise ConfigError(
+            f"providers[{index}] rpd_reset must be 'utc_midnight' or 'rolling_24h'"
+        )
+    extra = raw.get("extra_headers") or {}
+    if not isinstance(extra, dict):
+        raise ConfigError(f"providers[{index}] extra_headers must be a mapping")
+    rpm = raw.get("rpm")
+    rpd = raw.get("rpd")
+    timeout = raw.get("timeout_seconds", 60)
+    typed: ProviderType = "gemini" if ptype == "gemini" else "openai_compatible"
+    reset: RpdReset = "rolling_24h" if rpd_reset == "rolling_24h" else "utc_midnight"
+    return ProviderConfig(
+        name=name,
+        type=typed,
+        api_keys=_as_keys(raw.get("api_keys")),
+        model=str(raw.get("model") or ""),
+        priority=int(raw.get("priority", index)),
+        base_url=(str(raw["base_url"]) if raw.get("base_url") else None),
+        extra_headers={str(k): str(v) for k, v in extra.items()},
+        rpm=int(rpm) if rpm is not None else None,
+        rpd=int(rpd) if rpd is not None else None,
+        rpd_reset=reset,
+        timeout_seconds=float(timeout),
+    )
+
+
+def _providers_from_env(environ: dict[str, str]) -> list[ProviderConfig]:
+    providers: list[ProviderConfig] = []
+    gemini_keys = _split_keys(environ.get("GEMINI_API_KEYS"))
+    if gemini_keys:
+        providers.append(
+            ProviderConfig(
+                name="gemini",
+                type="gemini",
+                api_keys=gemini_keys,
+                model=environ.get("GEMINI_MODEL") or "gemini-2.0-flash",
+                priority=0,
+                rpm=_optional_int(environ.get("GEMINI_RPM")),
+                rpd=_optional_int(environ.get("GEMINI_RPD")),
+            )
+        )
+    openai_keys = _split_keys(
+        environ.get("OPENAI_API_KEYS") or environ.get("OPENAI_COMPAT_API_KEYS")
+    )
+    if openai_keys:
+        providers.append(
+            ProviderConfig(
+                name="openai_compatible",
+                type="openai_compatible",
+                api_keys=openai_keys,
+                model=environ.get("OPENAI_MODEL") or "gpt-4o-mini",
+                priority=1,
+                base_url=environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1",
+                rpm=_optional_int(environ.get("OPENAI_RPM")),
+                rpd=_optional_int(environ.get("OPENAI_RPD")),
+            )
+        )
+    return providers
+
+
+def _optional_int(value: str | None) -> int | None:
+    if value is None or value == "":
+        return None
+    return int(value)
+
+
+def _merge_env_keys(providers: list[ProviderConfig], environ: dict[str, str]) -> None:
+    gemini_keys = _split_keys(environ.get("GEMINI_API_KEYS"))
+    openai_keys = _split_keys(
+        environ.get("OPENAI_API_KEYS") or environ.get("OPENAI_COMPAT_API_KEYS")
+    )
+    for provider in providers:
+        if provider.type == "gemini":
+            if gemini_keys and not provider.api_keys:
+                provider.api_keys = list(gemini_keys)
+            elif gemini_keys:
+                for key in gemini_keys:
+                    if key not in provider.api_keys:
+                        provider.api_keys.append(key)
+            if not provider.model and environ.get("GEMINI_MODEL"):
+                provider.model = environ["GEMINI_MODEL"]
+        elif provider.type == "openai_compatible":
+            if openai_keys and not provider.api_keys:
+                provider.api_keys = list(openai_keys)
+            elif openai_keys and provider.name in {"openai", "openai_compatible"}:
+                for key in openai_keys:
+                    if key not in provider.api_keys:
+                        provider.api_keys.append(key)
+            if not provider.base_url and environ.get("OPENAI_BASE_URL"):
+                provider.base_url = environ["OPENAI_BASE_URL"]
+            if not provider.model and environ.get("OPENAI_MODEL"):
+                provider.model = environ["OPENAI_MODEL"]
+
+
+def load_config(
+    path: str | Path | None = None,
+    *,
+    environ: dict[str, str] | None = None,
+) -> AppConfig:
+    """Load configuration from YAML (optional) and environment variables.
+
+    Resolution order:
+    1. Explicit *path*, else ``RESEARCH_LOOP_CONFIG``, else ``config.yaml`` if present.
+    2. ``${ENV_VAR}`` interpolation inside YAML.
+    3. Environment key lists fill or extend provider keys.
+    4. If no YAML providers exist, build providers entirely from the environment.
+    """
+    env = dict(os.environ if environ is None else environ)
+    config_path = _resolve_path(path, env)
+    raw: dict[str, Any] = {}
+    if config_path is not None:
+        try:
+            text = Path(config_path).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ConfigError(f"Unable to read config file {config_path}: {exc}") from exc
+        loaded = yaml.safe_load(text) or {}
+        if not isinstance(loaded, dict):
+            raise ConfigError("Config root must be a mapping")
+        raw = interpolate_env(loaded, env)
+
+    providers_raw = raw.get("providers") or []
+    if providers_raw and not isinstance(providers_raw, list):
+        raise ConfigError("providers must be a list")
+    providers = [_provider_from_mapping(item, i) for i, item in enumerate(providers_raw)]
+    _merge_env_keys(providers, env)
+    if not providers:
+        providers = _providers_from_env(env)
+
+    router_raw = raw.get("router") or {}
+    if not isinstance(router_raw, dict):
+        raise ConfigError("router must be a mapping")
+    max_wait = router_raw.get("max_wait_seconds")
+    router = RouterConfig(
+        default_cooldown_seconds=float(router_raw.get("default_cooldown_seconds", 60)),
+        transient_cooldown_seconds=float(router_raw.get("transient_cooldown_seconds", 5)),
+        max_wait_seconds=float(max_wait) if max_wait is not None else None,
+    )
+
+    state_raw = raw.get("state") or {}
+    if not isinstance(state_raw, dict):
+        raise ConfigError("state must be a mapping")
+    workspace = str(
+        state_raw.get("workspace_dir")
+        or env.get("RESEARCH_LOOP_WORKSPACE")
+        or "./workspace"
+    )
+    state = StateConfig(workspace_dir=workspace, caps=parse_caps(state_raw.get("caps")))
+
+    config = AppConfig(providers=providers, router=router, state=state)
+    # Touch repr so a buggy mask would fail closed in debug paths.
+    _ = redact_secrets(repr(config), config.all_secrets())
+    return config
+
+
+def _resolve_path(path: str | Path | None, env: dict[str, str]) -> Path | None:
+    if path is not None:
+        return Path(path)
+    env_path = env.get("RESEARCH_LOOP_CONFIG")
+    if env_path:
+        return Path(env_path)
+    default = Path("config.yaml")
+    if default.is_file():
+        return default
+    return None
