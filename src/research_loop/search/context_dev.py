@@ -32,7 +32,7 @@ class ContextDevAdapter:
         base_url: str = DEFAULT_BASE_URL,
         timeout_seconds: float = 20.0,
         max_retry_wait_seconds: float = 5.0,
-        user_agent: str = "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)",
+        user_agent: str = "research-loop/0.7 (https://github.com/ahmadshah2103/research-loop)",
         client: httpx.Client | None = None,
         clock_fn: ClockFn | None = None,
         sleep_fn: SleepFn | None = None,

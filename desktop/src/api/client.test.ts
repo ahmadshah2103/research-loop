@@ -31,6 +31,26 @@ describe("normalizeProjectDetail", () => {
     expect(detail.beliefs.length).toBeGreaterThan(0);
     expect(detail.report).toContain("Report");
   });
+
+  it("reads living markdown and list constraints from the Python API", () => {
+    const detail = normalizeProjectDetail({
+      id: "p2",
+      name: "Live",
+      status: "stopped",
+      constraints: ["no GPU", "public papers only"],
+      living: {
+        beliefs: "# Beliefs\n\n- Cycle one survived",
+        tensions: "",
+        analogies: "",
+        dead_ends: "",
+        discoveries: "",
+        report: "# Research dossier\n\nReady.",
+      },
+    });
+    expect(detail.constraints).toContain("no GPU");
+    expect(detail.beliefs.length).toBeGreaterThan(0);
+    expect(detail.report).toContain("dossier");
+  });
 });
 
 describe("LiveClient", () => {

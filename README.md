@@ -2,28 +2,55 @@
 
 24/7 autonomous research engine for people without large local GPUs. It rotates Gemini API keys first, falls back across OpenAI-compatible providers, and sleeps cleanly until quota refill instead of crashing or busy-looping. The engine *discovers* — following surprise and prediction error — rather than turning into an infinite scraper.
 
-Milestone 1 shipped the key-pool router and crash-safe state store. Milestone 2 added grounded search, the 4-stage cognitive loop, CLI, and dossier. Milestone 3 adds the Filtered ANN benchmark brief, 24/7 packaging, and an opt-in live search smoke test. v0.2 fixed live-benchmark routing, merge search, compression, and citations. v0.3 adds verbatim-quote grounding for numeric claims, engineering-result preservation, compressor/dossier repairs, and a constructive critic. v0.4 adds a mandatory prior-art / literature-review gate and frontier rotation so multi-cycle runs cover the research frontier instead of reinventing published mechanisms. v0.5 productionizes the engine for open-source use: same-cycle prior-art evidence, a two-phase optimistic-then-skeptical loop, crash-safe telemetry, a localhost control API, and security hardening.
+v0.7 is the open-source launch cut: singular API-key fallbacks, `research-loop doctor`, compact Stage 4 compression, paper-ready export, and a localhost API that matches the desktop TypeScript contract. History from v0.1 through v0.7 is in [`CHANGELOG.md`](CHANGELOG.md).
 
-## 2-minute quickstart
+## 60-second quickstart
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 pip install -e .
 
-export GEMINI_API_KEYS=key-one,key-two
-# optional grounded web search:
-# export CONTEXT_DEV_API_KEY=...
-
-research-loop init ./workspace \
-  --topic "Filtered ANN Search" \
-  --brief examples/filtered-ann/brief.md
+export GEMINI_API_KEY=your-key          # GEMINI_API_KEYS also works
+research-loop doctor                    # masked keys, search, secrets perms, port 8765
+research-loop init ./workspace --topic "Filtered ANN Search" --brief examples/filtered-ann/brief.md
 research-loop run ./workspace --cycles 3
-research-loop status ./workspace
-research-loop digest ./workspace
+research-loop export ./workspace --format paper --output ./paper
 ```
 
-Leave it running:
+`research-loop doctor` never prints raw secrets. Search still works with zero search keys via arXiv, OpenAlex, and DuckDuckGo.
+
+### Desktop app
+
+```bash
+research-loop serve --host 127.0.0.1 --port 8765
+cd desktop && npm ci && npm run tauri dev
+```
+
+The Tauri UI talks to `http://127.0.0.1:8765/api/v1`. Details: [`desktop/README.md`](desktop/README.md).
+
+### Claude Code / Codex MCP
+
+```bash
+research-loop serve --host 127.0.0.1 --port 8765
+research-loop mcp
+```
+
+Claude Code / Cursor:
+
+```json
+{ "mcpServers": { "research-loop": { "command": "research-loop", "args": ["mcp"] } } }
+```
+
+Codex:
+
+```toml
+[mcp_servers.research-loop]
+command = "research-loop"
+args = ["mcp"]
+```
+
+Leave a workspace running:
 
 ```bash
 research-loop run ./workspace --daemon
@@ -112,10 +139,10 @@ Search still works with **zero search API keys** via arXiv, OpenAlex, and DuckDu
 
 | Variable | Purpose |
 | --- | --- |
-| `GEMINI_API_KEYS` | Comma-separated Gemini keys. Free-tier multi-key rotation is the default path. |
+| `GEMINI_API_KEYS` / `GEMINI_API_KEY` | Comma-separated Gemini keys, or a single key. Free-tier multi-key rotation is the default path. |
 | `GEMINI_MODEL` | Optional. Defaults to `gemini-3.5-flash-lite`. |
 | `CONTEXT_DEV_API_KEY` | Optional Context.dev grounded web search. |
-| `OPENAI_API_KEYS` / `OPENAI_COMPAT_API_KEYS` | Optional OpenAI-compatible fallback. |
+| `OPENAI_API_KEYS` / `OPENAI_API_KEY` / `OPENAI_COMPAT_API_KEYS` | Optional OpenAI-compatible fallback. Singular `OPENAI_API_KEY` is accepted. |
 | `OPENAI_BASE_URL`, `OPENAI_MODEL` | Fallback provider endpoint and model. |
 | `GROQ_API_KEY` | Optional Groq fallback when `config.yaml` names a `groq` provider. |
 | `OPENALEX_MAILTO` | Optional email for the OpenAlex polite pool. |
@@ -155,7 +182,7 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-The image is Python 3.12-slim, runs as a non-root user, and uses `ENTRYPOINT ["research-loop"]`. Compose sets `restart: unless-stopped`, mounts `./workspace:/workspace`, and starts `run /workspace --daemon`. `GEMINI_API_KEYS` is required; `CONTEXT_DEV_API_KEY` and fallback provider keys are optional.
+The image is Python 3.12-slim, runs as a non-root user, and uses `ENTRYPOINT ["research-loop"]`. Compose sets `restart: unless-stopped`, mounts `./workspace:/workspace`, and starts `run /workspace --daemon`. `GEMINI_API_KEYS` or `GEMINI_API_KEY` is required; `CONTEXT_DEV_API_KEY` and fallback provider keys are optional.
 
 If the container cannot write the bind mount, make `./workspace` writable by uid 10001.
 
@@ -221,9 +248,11 @@ research-loop run ./workspace --cycles 3
 research-loop run ./workspace --daemon
 research-loop status ./workspace
 research-loop digest ./workspace
+research-loop doctor
 research-loop serve --host 127.0.0.1 --port 8765
 research-loop mcp
 research-loop escalations
+research-loop export ./workspace --format paper --output ./paper
 ```
 
 See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).

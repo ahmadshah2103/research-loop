@@ -137,11 +137,14 @@ def test_gemini_env_defaults_use_35_flash_lite_and_pacific_midnight() -> None:
 def test_default_living_state_caps_are_compact() -> None:
     caps = default_state_caps()
     total_bytes = sum(cap.max_bytes for cap in caps.values())
-    assert 25_000 <= total_bytes <= 30_000
+    assert 45_000 <= total_bytes <= 55_000
     for name, cap in caps.items():
         assert 15 <= cap.max_items <= 20, name
-        assert 4_096 <= cap.max_bytes <= 8_192, name
         assert DEFAULT_CAPS[name]["max_items"] == cap.max_items
+    assert caps["analogies"].max_bytes >= 16_384
+    assert caps["dead_ends"].max_bytes >= 16_384
+    for name in ("beliefs", "tensions", "discoveries"):
+        assert 4_096 <= caps[name].max_bytes <= 8_192, name
 
 
 def test_example_yaml_gemini_uses_pacific_midnight(tmp_path: Path) -> None:
@@ -158,4 +161,5 @@ def test_example_yaml_gemini_uses_pacific_midnight(tmp_path: Path) -> None:
     assert gemini.model == "gemini-3.5-flash-lite"
     assert gemini.rpd_reset == "pacific_midnight"
     assert config.state.caps["beliefs"].max_items == 20
-    assert config.state.caps["analogies"].max_bytes == 4096
+    assert config.state.caps["analogies"].max_bytes == 16384
+    assert config.state.caps["dead_ends"].max_bytes == 16384

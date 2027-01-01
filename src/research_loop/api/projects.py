@@ -141,16 +141,29 @@ class ProjectCatalog:
         generate_dossier(store, output=report_path)
         living["report"] = report_path.read_text(encoding="utf-8") if report_path.exists() else ""
         payload = self.summary(project_id)
+        constraints = meta.get("constraints") or []
+        if isinstance(constraints, str):
+            constraints_text = constraints
+        else:
+            constraints_text = "; ".join(
+                str(item).strip() for item in constraints if str(item).strip()
+            )
         payload.update(
             {
                 "goal": meta.get("goal") or "",
-                "constraints": list(meta.get("constraints") or []),
+                "constraints": constraints_text,
                 "seed_questions": list(meta.get("seed_questions") or []),
                 "max_cycles": meta.get("max_cycles"),
                 "created_at": meta.get("created_at"),
-                "telemetry": telemetry,
+                "telemetry": _telemetry_contract(telemetry),
                 "searches": telemetry.get("searches") or [],
                 "blockers": telemetry.get("blockers") or [],
+                "beliefs": _knowledge_payload(store, "beliefs"),
+                "tensions": _knowledge_payload(store, "tensions"),
+                "analogies": _knowledge_payload(store, "analogies"),
+                "dead_ends": _knowledge_payload(store, "dead_ends"),
+                "discoveries": _knowledge_payload(store, "discoveries"),
+                "report": living.get("report") or "",
                 "living": living,
             }
         )
@@ -247,3 +260,55 @@ def _render_brief(
     )
     lines.append("")
     return "\n".join(lines)
+
+
+_TELEMETRY_CONTRACT_FIELDS = (
+    "status",
+    "current_cycle",
+    "current_stage",
+    "elapsed_seconds",
+    "tokens_burned",
+    "prompt_tokens",
+    "completion_tokens",
+    "total_requests",
+    "failed_requests",
+    "error_rate",
+    "last_error",
+)
+
+
+def _telemetry_contract(telemetry: dict[str, Any]) -> dict[str, Any]:
+    return {key: telemetry.get(key) for key in _TELEMETRY_CONTRACT_FIELDS}
+
+
+def _knowledge_payload(store: StateStore, name: str) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for entry in store.read_entries(name):
+        body = entry.content.strip()
+        title = ""
+        for line in body.splitlines():
+            if line.strip():
+                title = line.strip()[:140]
+                break
+        urls: list[str] = []
+        sources = entry.metadata.get("sources") or []
+        if isinstance(sources, str):
+            sources = [sources]
+        if isinstance(sources, list):
+            urls.extend(str(item) for item in sources if str(item).startswith("http"))
+        meta = {
+            str(key): value if isinstance(value, str) else str(value)
+            for key, value in entry.metadata.items()
+            if isinstance(value, (str, int, float, bool))
+        }
+        rows.append(
+            {
+                "id": entry.id,
+                "title": title or entry.id,
+                "body": body,
+                "timestamp": entry.timestamp,
+                "urls": urls,
+                "meta": meta,
+            }
+        )
+    return rows

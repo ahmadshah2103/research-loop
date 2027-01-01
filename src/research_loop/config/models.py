@@ -12,12 +12,13 @@ RpdReset = Literal["utc_midnight", "pacific_midnight", "rolling_24h"]
 
 LIVING_FILES = ("beliefs", "tensions", "analogies", "dead_ends", "discoveries")
 
-# Compact living-state defaults: ~15–20 items and ~4–8 KB per file (~26 KB total).
+# Living-state defaults: beliefs/tensions/discoveries stay compact; analogies and
+# dead ends keep a 16 KB floor so cycle-1 entries survive into later cycles.
 DEFAULT_CAPS: dict[str, dict[str, int]] = {
     "beliefs": {"max_items": 20, "max_bytes": 6_144},
     "tensions": {"max_items": 16, "max_bytes": 5_120},
-    "analogies": {"max_items": 16, "max_bytes": 4_096},
-    "dead_ends": {"max_items": 16, "max_bytes": 5_120},
+    "analogies": {"max_items": 16, "max_bytes": 16_384},
+    "dead_ends": {"max_items": 16, "max_bytes": 16_384},
     "discoveries": {"max_items": 20, "max_bytes": 6_144},
 }
 
@@ -107,7 +108,7 @@ class SearchConfig:
     arxiv_min_interval_seconds: float = 3.0
     context_dev_api_key: str = ""
     context_dev_base_url: str = "https://api.context.dev/v1"
-    user_agent: str = "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)"
+    user_agent: str = "research-loop/0.7 (https://github.com/ahmadshah2103/research-loop)"
     max_retry_wait_seconds: float = 5.0
     mode: SearchMode | str = "merge"
 

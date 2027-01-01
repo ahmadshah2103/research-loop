@@ -13,7 +13,10 @@ from research_loop.config.models import LoopConfig
 from research_loop.dossier import generate_dossier
 from research_loop.loop.budget import TokenBudgetExceeded, check_token_budget, estimate_tokens
 from research_loop.loop.compress import (
+    COMPRESS_EVIDENCE_CHARS,
+    COMPRESS_PAGE_CHARS,
     CompressResult,
+    compact_living_snapshot,
     compress_cycle,
     deterministic_compress_plan,
     living_snapshot,
@@ -533,6 +536,7 @@ class CognitiveLoop:
         write_cycle_snapshot(self.store.workspace, checkpoint.cycle_number)
         if self.persist_router is not None:
             self.persist_router()
+        self.telemetry.clear_transient_blockers()
         if self.after_stage is not None:
             self.after_stage("compress", checkpoint)
         return result
@@ -547,8 +551,14 @@ class CognitiveLoop:
         compress_required: bool = False,
         prior_art_required: bool = False,
         stage: str = "target",
+        compact: bool = False,
     ) -> dict[str, Any]:
-        prompt = json.dumps(user, ensure_ascii=False, indent=2)
+        prompt = json.dumps(
+            user,
+            ensure_ascii=False,
+            indent=None if compact else 2,
+            separators=(",", ":") if compact else None,
+        )
         last_error: Exception | None = None
         raw_text = ""
         attempts = 1 + self.loop_config.max_json_retries
@@ -629,20 +639,21 @@ class CognitiveLoop:
         fallback = deterministic_compress_plan(
             self.store, target=target, explore=explore, falsify=falsify
         )
+        cycle_delta = _compress_cycle_delta(target, explore, falsify, prior_art)
         user = {
-            "target": target.to_dict(),
-            "explore": _explore_for_prompt(
-                explore, max_chars=self.loop_config.max_fetched_page_chars
-            ),
-            "falsify": falsify.to_dict(),
-            "prior_art": prior_art.to_dict(),
-            "living_state": living_snapshot(self.store, full=True),
+            "cycle_delta": cycle_delta,
+            "target": cycle_delta["target"],
+            "explore": cycle_delta["explore"],
+            "falsify": cycle_delta["falsify"],
+            "prior_art": cycle_delta["prior_art"],
+            "living_state": compact_living_snapshot(self.store),
             "allowed_urls": sorted(allowed),
             "cognitive_phase": cognitive_phase_for("compress"),
             "instruction": (
-                "Phase B skeptical compression. Merge and sharpen beliefs, keep contradicting "
-                "evidence on tensions, reject near-duplicate analogy domains, update matching "
-                "open tensions in place, and emit concrete experiment proposals. Pass evidence_quote "
+                "Phase B skeptical compression. Use cycle_delta plus living_state. "
+                "Merge and sharpen beliefs, keep contradicting evidence on tensions, "
+                "reject near-duplicate analogy domains, update matching open tensions "
+                "in place, and emit concrete experiment proposals. Pass evidence_quote "
                 "for quantitative claims. If falsify.repaired_mechanism is present, record it as an "
                 "open tension. If prior_art.classification is already_exists, do not claim novelty "
                 "or emit experiment proposals."
@@ -656,6 +667,7 @@ class CognitiveLoop:
                 analogy_required=False,
                 compress_required=True,
                 stage="compress",
+                compact=True,
             )
             plan = CompressOutput.from_dict(data)
         except (JSONParseError, AnalogySchemaError, TypeError, ValueError) as exc:
@@ -911,6 +923,96 @@ def _usage_or_estimate(
     if prompt_tokens or completion_tokens:
         return prompt_tokens, completion_tokens
     return estimate_tokens(system, prompt), estimate_tokens(completion)
+
+
+def _bound_text(value: Any, max_chars: int) -> str:
+    text = str(value or "").strip()
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars - 1].rstrip() + "…"
+
+
+def _compress_cycle_delta(
+    target: TargetOutput,
+    explore: ExploreOutput,
+    falsify: FalsifyOutput,
+    prior_art: PriorArtVerdict,
+) -> dict[str, Any]:
+    """Compact Stage 4 input: cycle findings plus bounded evidence excerpts."""
+    hits: list[dict[str, Any]] = []
+    for block in list(explore.search_results) + list(falsify.search_results):
+        if not isinstance(block, dict):
+            continue
+        results = block.get("results") if isinstance(block.get("results"), list) else [block]
+        query = str(block.get("query") or "")
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("url") or "")
+            if not url:
+                continue
+            hits.append(
+                {
+                    "query": query,
+                    "title": _bound_text(item.get("title"), 160),
+                    "url": url,
+                    "snippet": _bound_text(item.get("snippet") or item.get("text"), COMPRESS_EVIDENCE_CHARS),
+                }
+            )
+            if len(hits) >= 12:
+                break
+        if len(hits) >= 12:
+            break
+    pages = []
+    for page in list(explore.fetched_pages)[:2]:
+        if not isinstance(page, dict):
+            continue
+        pages.append(
+            {
+                "url": page.get("url"),
+                "excerpt": excerpt_document(str(page.get("text") or ""), max_chars=COMPRESS_PAGE_CHARS),
+            }
+        )
+    prior = prior_art.to_dict()
+    prior.pop("search_results", None)
+    return {
+        "target": {
+            "statement": target.statement,
+            "falsifiable_prediction": target.falsifiable_prediction,
+            "tension_id": target.tension_id,
+            "frontier_tag": target.frontier_tag,
+            "target_kind": target.target_kind,
+        },
+        "explore": {
+            "prediction_errors": list(explore.prediction_errors)[:8],
+            "analogies": [item.to_dict() for item in explore.analogies],
+            "candidate_beliefs": list(explore.candidate_beliefs),
+            "candidate_belief_quotes": list(explore.candidate_belief_quotes),
+            "evidence": [
+                {
+                    "note": _bound_text(item.get("note"), COMPRESS_EVIDENCE_CHARS),
+                    "url": item.get("url"),
+                }
+                for item in explore.evidence
+                if isinstance(item, dict)
+            ][:8],
+            "search_hits": hits,
+            "fetched_excerpts": pages,
+        },
+        "falsify": {
+            "verdict": falsify.verdict,
+            "reasoning": _bound_text(falsify.reasoning, 1200),
+            "counterevidence": list(falsify.counterevidence)[:6],
+            "confounders": list(falsify.confounders)[:6],
+            "sources": list(falsify.sources),
+            "narrowed_statement": falsify.narrowed_statement,
+            "what_killed_it": falsify.what_killed_it,
+            "quantitative_check": falsify.quantitative_check,
+            "evidence_quote": falsify.evidence_quote,
+            "repaired_mechanism": falsify.repaired_mechanism,
+        },
+        "prior_art": prior,
+    }
 
 
 def _explore_for_prompt(explore: Any, *, max_chars: int) -> dict[str, Any]:

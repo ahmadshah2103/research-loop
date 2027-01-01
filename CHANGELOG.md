@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to `research-loop` are documented here.
+
+## 0.7.0 — 2027-01-01
+
+Release-hardening for open-source launch.
+
+- Accept singular `GEMINI_API_KEY` and `OPENAI_API_KEY` when plural env vars are unset, including YAML `${GEMINI_API_KEYS}` interpolation fallbacks.
+- Add `research-loop doctor` for masked key checks, search readiness, `secrets.json` `0o600` permissions, workspace writeability, and localhost port `8765`.
+- Clear recovered HTTP 429/503 transient blockers after a clean cycle while keeping lifetime `failed_requests` / `error_rate`.
+- Compact Stage 4 compression with structured cycle deltas and bounded excerpts.
+- Raise default `analogies.md` and `dead_ends.md` caps to 16 KB so cycle-1 entries survive later cycles, with archive rollover unchanged.
+- Add `research-loop export <project> --format paper --output <dir>` for a literature synthesis, `references.bib`, dead-ends table, gaps, and telemetry bundle.
+- Align localhost API payloads with the desktop TypeScript contract, including structured living knowledge and string constraints.
+- Add integration coverage for `POST /start → /stop → /continue` and API/TypeScript field parity.
+- Bump package, health, and desktop versions to `0.7.0`.
+
+## 0.6.0 — desktop dashboard
+
+- Linear-style sidebar dashboard for the Tauri desktop app.
+- Project rows, telemetry, living knowledge tabs, and MCP escalation review against the localhost API.
+
+## 0.5.0 — production engine
+
+- Same-cycle prior-art evidence and a two-phase optimistic-then-skeptical loop.
+- Crash-safe `telemetry.json`, localhost control API, MCP server, and security hardening.
+- Live-run repairs for dossier refresh, token budgets, fetched-page excerpts, and router telemetry.
+
+## 0.4.0 — prior art and frontier rotation
+
+- Mandatory prior-art / literature-review gate.
+- Frontier rotation so multi-cycle runs cover the brief instead of repeating one thread.
+
+## 0.3.0 — grounding and constructive critique
+
+- Verbatim-quote checks for numeric claims.
+- Engineering-result preservation, compressor/dossier repairs, and a constructive critic with `repaired_mechanism`.
+
+## 0.2.0 — live benchmark fixes
+
+- Live-benchmark routing, merge search, compression, and citation repairs.
+
+## 0.1.0 — milestones 1–3
+
+- Milestone 1: multi-key router and crash-safe state store.
+- Milestone 2: grounded search, 4-stage cognitive loop, CLI, and dossier.
+- Milestone 3: Filtered ANN brief, 24/7 packaging, and opt-in live search smoke tests.

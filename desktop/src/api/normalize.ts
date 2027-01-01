@@ -81,6 +81,7 @@ export function normalizeHealth(value: unknown): HealthResponse {
   return {
     status: asString(record.status, "ok") || "ok",
     version: asString(record.version) || undefined,
+    python_version: asString(record.python_version) || undefined,
     daemon: typeof record.daemon === "boolean" ? record.daemon : undefined,
   };
 }
@@ -166,20 +167,36 @@ export function normalizeProjectDetail(value: unknown): ProjectDetail {
   const source = Object.keys(nested).length > 0 ? { ...record, ...nested } : record;
   const summary = normalizeProjectSummary(source);
   const searchesRaw = Array.isArray(source.searches) ? source.searches : [];
+  const living = asRecord(source.living);
+  const constraints = Array.isArray(source.constraints)
+    ? asStringList(source.constraints).join("; ")
+    : asString(source.constraints);
   return {
     ...summary,
     goal: asString(source.goal),
-    constraints: asString(source.constraints),
+    constraints,
     seed_questions: asStringList(source.seed_questions),
+    max_cycles: source.max_cycles == null || source.max_cycles === "" ? null : asNumber(source.max_cycles),
+    created_at: asString(source.created_at) || null,
     telemetry: telemetryFrom(summary, source.telemetry),
     searches: searchesRaw.map(normalizeSearch).filter((item): item is SearchHit => item !== null),
-    beliefs: normalizeKnowledge(source.beliefs),
-    tensions: normalizeKnowledge(source.tensions),
-    analogies: normalizeKnowledge(source.analogies),
-    dead_ends: normalizeKnowledge(source.dead_ends),
-    discoveries: normalizeKnowledge(source.discoveries),
-    report: normalizeReport(source.report),
+    beliefs: normalizeKnowledge(source.beliefs ?? living.beliefs),
+    tensions: normalizeKnowledge(source.tensions ?? living.tensions),
+    analogies: normalizeKnowledge(source.analogies ?? living.analogies),
+    dead_ends: normalizeKnowledge(source.dead_ends ?? living.dead_ends),
+    discoveries: normalizeKnowledge(source.discoveries ?? living.discoveries),
+    report: normalizeReport(source.report ?? living.report),
     blockers: asStringList(source.blockers).length ? asStringList(source.blockers) : summary.blockers,
+    living: Object.keys(living).length
+      ? {
+          beliefs: asString(living.beliefs),
+          tensions: asString(living.tensions),
+          analogies: asString(living.analogies),
+          dead_ends: asString(living.dead_ends),
+          discoveries: asString(living.discoveries),
+          report: asString(living.report),
+        }
+      : undefined,
   };
 }
 
@@ -218,6 +235,12 @@ export function normalizeEscalation(value: unknown): Escalation | null {
     reason: asString(record.reason),
     status: asEscalationStatus(record.status),
     created_at: asString(record.created_at),
+    payload: asRecord(record.payload),
+    resolved_at: asString(record.resolved_at) || null,
+    decision:
+      asString(record.decision) === "approve" || asString(record.decision) === "deny"
+        ? (asString(record.decision) as "approve" | "deny")
+        : null,
   };
 }
 

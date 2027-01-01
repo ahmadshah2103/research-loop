@@ -52,8 +52,8 @@ state:
   caps:
     beliefs: { max_items: 20, max_bytes: 6144 }
     tensions: { max_items: 16, max_bytes: 5120 }
-    analogies: { max_items: 16, max_bytes: 4096 }
-    dead_ends: { max_items: 16, max_bytes: 5120 }
+    analogies: { max_items: 16, max_bytes: 16384 }
+    dead_ends: { max_items: 16, max_bytes: 16384 }
     discoveries: { max_items: 20, max_bytes: 6144 }
 
 router:

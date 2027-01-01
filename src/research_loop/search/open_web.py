@@ -22,7 +22,7 @@ DDG_HTML = "https://html.duckduckgo.com/html/"
 DDG_LITE = "https://lite.duckduckgo.com/lite/"
 OPENALEX = "https://api.openalex.org/works"
 WIKIPEDIA = "https://en.wikipedia.org/w/api.php"
-DEFAULT_USER_AGENT = "research-loop/0.3 (https://github.com/ahmadshah2103/research-loop)"
+DEFAULT_USER_AGENT = "research-loop/0.7 (https://github.com/ahmadshah2103/research-loop)"
 _DDG_BLOCK_STATUSES = {202, 403, 429}
 _DDG_CHALLENGE_MARKERS = (
     "anomaly-modal",

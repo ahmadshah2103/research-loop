@@ -1,4 +1,4 @@
-"""Command-line interface: init, run, status, digest, serve."""
+"""Command-line interface: init, run, status, digest, serve, doctor, export."""
 
 from __future__ import annotations
 
@@ -16,8 +16,10 @@ from research_loop.api.server import serve_api
 from research_loop.config import ConfigError, load_config
 from research_loop.config.models import LIVING_FILES, AppConfig, SearchConfig
 from research_loop.config.secrets import redact_secrets
+from research_loop.doctor import format_report, run_doctor
 from research_loop.dossier import generate_dossier
 from research_loop.escalations import EscalationQueue
+from research_loop.export import export_paper_bundle, resolve_workspace
 from research_loop.loop.engine import CognitiveLoop
 from research_loop.mcp.server import serve_mcp
 from research_loop.router.errors import RouterStoppedError
@@ -32,7 +34,7 @@ from research_loop.state.telemetry import TelemetryStore
 LOOP_FACTORY: Callable[..., CognitiveLoop] | None = None
 
 STARTER_CONFIG = """# Starter config written by `research-loop init`.
-# LLM keys can also come from GEMINI_API_KEYS / OPENAI_API_KEYS.
+# LLM keys can also come from GEMINI_API_KEYS / GEMINI_API_KEY / OPENAI_API_KEYS / OPENAI_API_KEY.
 # Search works out of the box via arXiv + open web; set CONTEXT_DEV_API_KEY to enable Context.dev.
 
 providers:
@@ -80,8 +82,8 @@ state:
   caps:
     beliefs: { max_items: 20, max_bytes: 6144 }
     tensions: { max_items: 16, max_bytes: 5120 }
-    analogies: { max_items: 16, max_bytes: 4096 }
-    dead_ends: { max_items: 16, max_bytes: 5120 }
+    analogies: { max_items: 16, max_bytes: 16384 }
+    dead_ends: { max_items: 16, max_bytes: 16384 }
     discoveries: { max_items: 20, max_bytes: 6144 }
 
 router:
@@ -112,6 +114,10 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_mcp(args)
         if args.command == "escalations":
             return cmd_escalations(args)
+        if args.command == "doctor":
+            return cmd_doctor(args)
+        if args.command == "export":
+            return cmd_export(args)
         parser.print_help()
         return 2
     except (ConfigError, FileNotFoundError, ValueError, SecurityError) as exc:
@@ -312,6 +318,27 @@ def json_dumps(payload: dict) -> str:
     return json.dumps(payload, indent=2, sort_keys=True)
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    report = run_doctor(
+        workspace=args.workspace,
+        host=args.host,
+        port=args.port,
+    )
+    text = format_report(report)
+    print(text, end="")
+    return 0 if report.ok else 1
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    if args.format != "paper":
+        raise ValueError("only --format paper is supported")
+    workspace = resolve_workspace(args.project)
+    output = Path(args.output) if args.output else workspace / "paper-export"
+    path = export_paper_bundle(workspace, output)
+    print(f"Wrote paper-ready bundle to {path}")
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     stop_event = threading.Event()
     _install_signal_handlers(stop_event)
@@ -402,6 +429,16 @@ def _build_parser() -> argparse.ArgumentParser:
     escalations.add_argument("--status", default=None)
     escalations.add_argument("--resolve", default=None, help="Escalation id to resolve")
     escalations.add_argument("--decision", choices=("approve", "deny"), default=None)
+
+    doctor = sub.add_parser("doctor", help="Run a fast preflight diagnostic")
+    doctor.add_argument("--workspace", default=None, help="Workspace directory to test for write access")
+    doctor.add_argument("--host", default="127.0.0.1")
+    doctor.add_argument("--port", type=int, default=8765)
+
+    export = sub.add_parser("export", help="Export a paper-ready research bundle")
+    export.add_argument("project", help="Workspace path or project id")
+    export.add_argument("--format", default="paper", choices=("paper",))
+    export.add_argument("--output", default=None)
     return parser
 
 

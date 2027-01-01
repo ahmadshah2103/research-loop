@@ -17,6 +17,21 @@ VALID_STATUSES = ("idle", "running", "paused", "stopped", "errored", "completed"
 TELEMETRY_FILENAME = "telemetry.json"
 _MAX_SEARCHES = 500
 _MAX_BLOCKERS = 32
+_TRANSIENT_BLOCKER_MARKERS = (
+    "http 429",
+    "http 503",
+    "http 502",
+    "http 504",
+    "transient error",
+    "cooldown",
+    "retry in",
+    "retrying or cooling down",
+    "rate-limited",
+    "rate limited",
+    "quota refill",
+    "waiting for key refill",
+    "unavailable",
+)
 
 
 def _now_iso() -> str:
@@ -325,6 +340,21 @@ class TelemetryStore:
             self._add_blocker(telemetry, blocker)
             return self._save_unlocked(telemetry)
 
+    def clear_transient_blockers(self) -> Telemetry:
+        """Drop recovered HTTP 429/503 blockers after a clean cycle.
+
+        Lifetime ``failed_requests`` and ``error_rate`` stay intact so telemetry
+        history remains accurate after the active blocker list is cleaned.
+        """
+        with self._lock:
+            telemetry = self._load_unlocked()
+            telemetry.blockers = [
+                item for item in telemetry.blockers if not is_transient_blocker(item)
+            ]
+            if telemetry.last_error and is_transient_blocker(telemetry.last_error):
+                telemetry.last_error = None
+            return self._save_unlocked(telemetry)
+
     def _load_unlocked(self) -> Telemetry:
         if not self.path.exists():
             return Telemetry()
@@ -356,3 +386,11 @@ class TelemetryStore:
         if text not in telemetry.blockers:
             telemetry.blockers.append(text)
         telemetry.blockers = telemetry.blockers[-_MAX_BLOCKERS:]
+
+
+def is_transient_blocker(text: str) -> bool:
+    """Return True when *text* describes a recoverable provider/search blip."""
+    lowered = (text or "").strip().lower()
+    if not lowered:
+        return False
+    return any(marker in lowered for marker in _TRANSIENT_BLOCKER_MARKERS)
