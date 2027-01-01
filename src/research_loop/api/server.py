@@ -20,7 +20,9 @@ from research_loop.api.projects import ProjectCatalog
 from research_loop.api.workers import LoopFactory, WorkerManager
 from research_loop.config.keystore import public_key_status, save_provider_keys
 from research_loop.config.secrets import redact_secrets
+from research_loop.doctor import run_doctor
 from research_loop.escalations import EscalationQueue
+from research_loop.keys import validate_provider_keys
 from research_loop.security import SecurityError, assert_bind_host, validate_project_id
 
 logger = logging.getLogger(__name__)
@@ -78,7 +80,7 @@ class ResearchLoopAPIHandler(BaseHTTPRequestHandler):
             path = urlparse(self.path).path
             if path != "/" and path.endswith("/"):
                 path = path.rstrip("/")
-            if method == "GET" and path == "/api/v1/health":
+            if method == "GET" and path in {"/health", "/api/v1/health"}:
                 self._json(
                     200,
                     {
@@ -87,6 +89,11 @@ class ResearchLoopAPIHandler(BaseHTTPRequestHandler):
                         "python_version": sys.version.split()[0],
                     },
                 )
+                return
+            if method == "GET" and path in {"/doctor", "/api/v1/doctor"}:
+                host, port = self.server.server_address[:2]
+                report = run_doctor(host=str(host), port=int(port))
+                self._json(200, report.to_dict())
                 return
             if path == "/api/v1/keys" and method == "GET":
                 self._json(200, {"providers": public_key_status()})
@@ -99,6 +106,15 @@ class ResearchLoopAPIHandler(BaseHTTPRequestHandler):
                     raise ValueError("api_keys must be a list of strings")
                 save_provider_keys(provider, [str(item) for item in keys])
                 self._json(200, {"providers": public_key_status()})
+                return
+            if path in {"/api/v1/keys/validate", "/keys/validate"} and method == "POST":
+                body = self._read_json()
+                provider = str(body.get("provider") or "")
+                keys = body.get("api_keys")
+                if not isinstance(keys, list):
+                    raise ValueError("api_keys must be a list of strings")
+                result = validate_provider_keys(provider, [str(item) for item in keys])
+                self._json(200 if result.get("ok") else 400, result)
                 return
             if path == "/api/v1/escalations" and method == "GET":
                 self._json(200, {"escalations": self.server.escalations.list()})

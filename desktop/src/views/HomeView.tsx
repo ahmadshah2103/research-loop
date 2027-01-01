@@ -75,7 +75,7 @@ export function HomeView({
       </header>
 
       <div className="canvas-body">
-        {!hasLlmKey && !preview ? (
+        {!hasLlmKey && !preview && projects.length > 0 ? (
           <InlineAlert variant="neutral" heading="API key required">
             Add a Gemini or OpenAI-compatible API key in Settings to start runs.
           </InlineAlert>

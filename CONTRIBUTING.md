@@ -51,6 +51,8 @@ That starts [`.github/workflows/release.yml`](.github/workflows/release.yml). It
 - macOS Apple Silicon and Intel: `.app`, `.dmg`, and `.app.tar.gz`
 - Python: wheel and sdist
 
+Desktop jobs build a PyInstaller sidecar with `python scripts/build_sidecar.py --target <triple>` and pass `desktop/src-tauri/tauri.release.conf.json` so the installer includes `research-loop-server`. Local `cargo check` does not require that binary.
+
 When every build succeeds, the workflow writes `SHA256SUMS.txt` and creates the release `Research Loop <version>`. Notes come from the matching `CHANGELOG.md` heading, or from `--generate-notes` when that heading is absent.
 
 To try the matrix without publishing, use **Actions → Release → Run workflow**. The boolean input **few** (`Only Linux and Apple Silicon Mac, faster/cheaper`) defaults to `false`. Manual runs upload artifacts on the workflow page and skip `gh release create`.

@@ -1,5 +1,6 @@
-import type { ConnectionMode, ProjectSummary } from "../api/types";
+import type { ConnectionMode, DaemonStatus, ProjectSummary } from "../api/types";
 import { formatElapsed } from "../lib/format";
+import { engineKind } from "../lib/tauri";
 import { StatusDot } from "./StatusDot";
 import { Button } from "./spectrum/Button";
 
@@ -9,7 +10,10 @@ interface Props {
   pendingCount: number;
   mode: ConnectionMode;
   connecting: boolean;
+  startingEngine: boolean;
   liveAvailable: boolean;
+  daemonStatus: DaemonStatus | null;
+  healthVersion: string | null;
   theme: "dark" | "light";
   homeActive: boolean;
   approvalsActive: boolean;
@@ -18,12 +22,16 @@ interface Props {
   onNew: () => void;
   onApprovals: () => void;
   onSettings: () => void;
+  onEngine: () => void;
   onToggleTheme: () => void;
   onRetry: () => void;
   onPreview: () => void;
 }
 
-function connectionLabel(mode: ConnectionMode, connecting: boolean): string {
+function connectionLabel(mode: ConnectionMode, connecting: boolean, startingEngine: boolean): string {
+  if (startingEngine) {
+    return "Starting";
+  }
   if (mode === "live") {
     return "Connected";
   }
@@ -42,7 +50,10 @@ export function Sidebar({
   pendingCount,
   mode,
   connecting,
+  startingEngine,
   liveAvailable,
+  daemonStatus,
+  healthVersion,
   theme,
   homeActive,
   approvalsActive,
@@ -51,11 +62,21 @@ export function Sidebar({
   onNew,
   onApprovals,
   onSettings,
+  onEngine,
   onToggleTheme,
   onRetry,
   onPreview,
 }: Props) {
-  const connClass = mode === "live" ? "is-live" : mode === "preview" ? "is-preview" : "is-offline";
+  const connClass = startingEngine
+    ? "is-starting"
+    : mode === "live"
+      ? "is-live"
+      : mode === "preview"
+        ? "is-preview"
+        : "is-offline";
+  const kind = engineKind(daemonStatus, liveAvailable);
+  const version = healthVersion || daemonStatus?.version || "0.7.0";
+  const pillKind = kind === "bundled" ? "bundled" : kind === "offline" ? "offline" : kind === "local" ? "local" : "external";
 
   return (
     <aside className="sidebar">
@@ -68,11 +89,11 @@ export function Sidebar({
             <strong>Research Loop</strong>
             <span className={`conn-status ${connClass}`}>
               <span className="status-dot" aria-hidden="true" />
-              {connectionLabel(mode, connecting)}
+              {connectionLabel(mode, connecting, startingEngine)}
             </span>
           </span>
         </button>
-        {mode !== "live" ? (
+        {mode !== "live" && !startingEngine ? (
           <div className="sidebar-conn-actions">
             <button type="button" className="text-btn" onClick={onRetry} disabled={connecting}>
               Retry
@@ -146,6 +167,15 @@ export function Sidebar({
         </button>
         <button type="button" className="sidebar-nav-item" onClick={onToggleTheme}>
           {theme === "dark" ? "Light theme" : "Dark theme"}
+        </button>
+        <button type="button" className={`engine-pill ${liveAvailable ? "is-live" : startingEngine ? "is-starting" : "is-offline"}`} onClick={onEngine}>
+          <span className="status-dot" aria-hidden="true" />
+          <span className="engine-pill-copy">
+            <span>Engine</span>
+            <span className="mono">
+              v{String(version).replace(/^v/, "")} · {pillKind}
+            </span>
+          </span>
         </button>
       </div>
     </aside>

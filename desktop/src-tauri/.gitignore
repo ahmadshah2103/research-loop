@@ -1,3 +1,5 @@
 /target
 /gen
 /WixTools
+/binaries/*
+!/binaries/.gitkeep

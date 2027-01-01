@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { EngineDrawer } from "./components/EngineDrawer";
+import { FirstRunSetup } from "./components/FirstRunSetup";
 import { NewResearchModal } from "./components/NewResearchModal";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { Sidebar } from "./components/Sidebar";
@@ -19,11 +21,15 @@ function readTheme(): Theme {
 export function App() {
   const loop = useResearchLoop();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [engineOpen, setEngineOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => readTheme());
   const [canvasView, setCanvasView] = useState<CanvasView>("home");
   const pendingCount = loop.escalations.filter((item) => item.status === "pending").length;
   const selectedId = loop.selected?.id ?? null;
+  const booting = loop.startingEngine || (loop.connecting && loop.mode !== "preview");
+  const showFirstRun =
+    loop.mode === "live" && !loop.hasLlmKey && !loop.selected && canvasView === "home" && !booting;
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -49,7 +55,10 @@ export function App() {
         pendingCount={pendingCount}
         mode={loop.mode}
         connecting={loop.connecting}
+        startingEngine={booting}
         liveAvailable={loop.liveAvailable}
+        daemonStatus={loop.daemonStatus}
+        healthVersion={loop.healthVersion}
         theme={theme}
         homeActive={!loop.selected && canvasView === "home"}
         approvalsActive={!loop.selected && canvasView === "approvals"}
@@ -61,12 +70,18 @@ export function App() {
         onNew={() => setCreateOpen(true)}
         onApprovals={showApprovals}
         onSettings={() => setSettingsOpen(true)}
+        onEngine={() => setEngineOpen(true)}
         onToggleTheme={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
         onRetry={() => void loop.connectLive(true)}
         onPreview={() => void loop.enterPreview()}
       />
       <div className="canvas">
-        {loop.mode === "preview" ? (
+        {booting ? (
+          <p className="engine-boot" role="status">
+            Starting local engine…
+          </p>
+        ) : null}
+        {loop.mode === "preview" && !booting ? (
           <InlineAlert
             variant="neutral"
             heading="Preview sample data"
@@ -79,12 +94,23 @@ export function App() {
             Connect the local daemon to run real projects.
           </InlineAlert>
         ) : null}
-        {loop.error ? (
+        {loop.error && !booting && !showFirstRun ? (
           <InlineAlert variant="negative" heading="Something went wrong">
             {loop.error}
           </InlineAlert>
         ) : null}
-        {loop.selected ? (
+        {showFirstRun ? (
+          <div className="canvas-body">
+            <FirstRunSetup
+              busy={loop.busyAction === "keys"}
+              error={null}
+              onSave={async (provider, apiKey) => {
+                await loop.testAndSaveKeys({ provider, api_keys: [apiKey] });
+                setCreateOpen(true);
+              }}
+            />
+          </div>
+        ) : loop.selected ? (
           <ProjectDetailView
             project={loop.selected}
             busyAction={loop.busyAction}
@@ -117,6 +143,17 @@ export function App() {
         preview={loop.mode === "preview"}
         onClose={() => setSettingsOpen(false)}
         onSave={loop.saveKeys}
+      />
+      <EngineDrawer
+        open={engineOpen}
+        status={loop.daemonStatus}
+        version={loop.healthVersion}
+        live={loop.liveAvailable}
+        logs={loop.daemonLogs}
+        busy={loop.startingEngine || loop.connecting}
+        onClose={() => setEngineOpen(false)}
+        onRestart={loop.restartEngine}
+        onLoadLogs={loop.loadEngineLogs}
       />
       <NewResearchModal
         open={createOpen}

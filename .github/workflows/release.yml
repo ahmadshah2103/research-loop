@@ -39,7 +39,7 @@ jobs:
             { "name": "Linux", "on": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu", "bundles": "deb,rpm,appimage", "always": true },
             { "name": "Windows", "on": "windows-latest", "target": "x86_64-pc-windows-msvc", "bundles": "nsis" },
             { "name": "Mac with an Apple chip", "on": "macos-latest", "target": "aarch64-apple-darwin", "bundles": "app,dmg", "chip": "aarch64", "always": true },
-            { "name": "Mac with an Intel chip", "on": "macos-latest", "target": "x86_64-apple-darwin", "bundles": "app,dmg", "chip": "x64" }
+            { "name": "Mac with an Intel chip", "on": "macos-15-intel", "target": "x86_64-apple-darwin", "bundles": "app,dmg", "chip": "x64" }
           ]
           END
 
@@ -67,6 +67,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install Tauri Linux libraries
         if: runner.os == 'Linux'
         run: |
@@ -91,10 +94,16 @@ jobs:
             "$fuse_pkg"
       - name: Install frontend
         run: npm ci
+      - name: Build bundled engine sidecar
+        working-directory: .
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pyinstaller
+          python scripts/build_sidecar.py --target ${{ matrix.target }}
       - name: Build desktop bundles
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.release.conf.json
       - name: Pack macOS app for updates
         if: runner.os == 'macOS'
         run: |

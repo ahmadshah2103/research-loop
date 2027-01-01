@@ -3,6 +3,7 @@ import { createClient, probeLiveDaemon, type ResearchLoopApi } from "../api/clie
 import type {
   ConnectionMode,
   CreateProjectRequest,
+  DaemonStatus,
   Escalation,
   EscalationDecision,
   KeysResponse,
@@ -10,14 +11,23 @@ import type {
   ProjectSummary,
   SaveKeysRequest,
 } from "../api/types";
-import { ensureDaemon, isTauri } from "../lib/tauri";
+import {
+  ensureDaemon,
+  getDaemonLogs,
+  getDaemonStatus,
+  isTauri,
+  restartDaemon,
+} from "../lib/tauri";
 
 const POLL_MS = 2500;
+const BOOT_POLL_MS = 400;
+const BOOT_TIMEOUT_MS = 20_000;
 
 export interface ResearchLoopState {
   mode: ConnectionMode;
   liveAvailable: boolean;
   connecting: boolean;
+  startingEngine: boolean;
   error: string | null;
   projects: ProjectSummary[];
   keys: KeysResponse | null;
@@ -25,10 +35,35 @@ export interface ResearchLoopState {
   busyAction: string | null;
 }
 
+function llmKeyConfigured(keys: KeysResponse | null): boolean {
+  return Boolean(
+    keys?.providers.some(
+      (provider) =>
+        provider.configured &&
+        (provider.provider === "gemini" ||
+          provider.provider === "openai" ||
+          provider.provider === "openai_compat" ||
+          provider.provider === "openai_compatible"),
+    ),
+  );
+}
+
+async function waitForLiveDaemon(timeoutMs: number): Promise<boolean> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (await probeLiveDaemon()) {
+      return true;
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, BOOT_POLL_MS));
+  }
+  return probeLiveDaemon();
+}
+
 export function useResearchLoop() {
   const [mode, setMode] = useState<ConnectionMode>("offline");
   const [liveAvailable, setLiveAvailable] = useState(false);
   const [connecting, setConnecting] = useState(true);
+  const [startingEngine, setStartingEngine] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [keys, setKeys] = useState<KeysResponse | null>(null);
@@ -36,9 +71,47 @@ export function useResearchLoop() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selected, setSelected] = useState<ProjectDetail | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [daemonStatus, setDaemonStatus] = useState<DaemonStatus | null>(null);
+  const [daemonLogs, setDaemonLogs] = useState<string[]>([]);
+  const [healthVersion, setHealthVersion] = useState<string | null>(null);
   const clientRef = useRef<ResearchLoopApi>(createClient("live"));
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
+
+  const refreshDaemon = useCallback(async () => {
+    if (isTauri()) {
+      const status = await getDaemonStatus();
+      setDaemonStatus(status);
+      if (status?.version) {
+        setHealthVersion(status.version);
+      }
+      return status;
+    }
+    try {
+      const health = await createClient("live").health();
+      setHealthVersion(health.version ?? null);
+      setDaemonStatus({
+        running: health.status !== "error",
+        spawned_by_app: false,
+        owned: false,
+        source: "external",
+        version: health.version ?? null,
+        binary: null,
+        message: "Local engine is reachable on 127.0.0.1:8765.",
+      });
+    } catch {
+      setDaemonStatus({
+        running: false,
+        spawned_by_app: false,
+        owned: false,
+        source: "none",
+        version: healthVersion,
+        binary: null,
+        message: "Local engine is not reachable.",
+      });
+    }
+    return null;
+  }, [healthVersion]);
 
   const refresh = useCallback(async (client: ResearchLoopApi) => {
     const [nextProjects, nextKeys, nextEscalations] = await Promise.all([
@@ -62,18 +135,28 @@ export function useResearchLoop() {
 
   const connectLive = useCallback(async (announceFailure = false) => {
     setConnecting(true);
+    setStartingEngine(true);
     setError(null);
     try {
       if (isTauri()) {
         try {
-          await ensureDaemon();
+          const status = await ensureDaemon();
+          if (status) {
+            setDaemonStatus(status);
+            if (status.version) {
+              setHealthVersion(status.version);
+            }
+          }
         } catch (daemonError) {
           const message = daemonError instanceof Error ? daemonError.message : String(daemonError);
-          setError(message);
+          if (announceFailure) {
+            setError(message);
+          }
         }
       }
-      const ok = await probeLiveDaemon();
+      const ok = await waitForLiveDaemon(isTauri() ? BOOT_TIMEOUT_MS : 2_500);
       setLiveAvailable(ok);
+      await refreshDaemon();
       if (!ok) {
         setMode((current) => (current === "preview" ? "preview" : "offline"));
         if (mode !== "preview") {
@@ -82,13 +165,19 @@ export function useResearchLoop() {
           setEscalations([]);
         }
         if (announceFailure) {
-          setError("The local daemon is not reachable on 127.0.0.1:8765.");
+          setError("The local engine is not reachable on 127.0.0.1:8765.");
         }
         return false;
       }
       const client = createClient("live");
       clientRef.current = client;
       setMode("live");
+      try {
+        const health = await client.health();
+        setHealthVersion(health.version ?? null);
+      } catch {
+        // Health version is decorative in the engine pill.
+      }
       await refresh(client);
       return true;
     } catch (err) {
@@ -97,8 +186,9 @@ export function useResearchLoop() {
       return false;
     } finally {
       setConnecting(false);
+      setStartingEngine(false);
     }
-  }, [mode, refresh]);
+  }, [mode, refresh, refreshDaemon]);
 
   const enterPreview = useCallback(async () => {
     const client = createClient("preview");
@@ -110,6 +200,7 @@ export function useResearchLoop() {
       await refresh(client);
     } finally {
       setConnecting(false);
+      setStartingEngine(false);
     }
   }, [refresh]);
 
@@ -139,9 +230,10 @@ export function useResearchLoop() {
           setLiveAvailable(false);
         }
       });
+      void refreshDaemon();
     }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [mode, refresh]);
+  }, [mode, refresh, refreshDaemon]);
 
   const runAction = useCallback(
     async (label: string, work: () => Promise<void>) => {
@@ -182,25 +274,65 @@ export function useResearchLoop() {
         runAction("keys", async () => {
           setKeys(await clientRef.current.saveKeys(input));
         }),
+      testAndSaveKeys: async (input: SaveKeysRequest) => {
+        setBusyAction("keys");
+        setError(null);
+        try {
+          const validation = await clientRef.current.validateKeys(input);
+          if (!validation.ok) {
+            throw new Error(validation.error || "That API key was rejected.");
+          }
+          setKeys(await clientRef.current.saveKeys(input));
+          const report = await clientRef.current.doctor();
+          if (!report.ok) {
+            const failed = report.checks.find((check) => check.status === "fail");
+            throw new Error(failed?.detail || "Doctor found a blocking issue after saving the key.");
+          }
+          await refresh(clientRef.current);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Could not save that key.";
+          throw err instanceof Error ? err : new Error(message);
+        } finally {
+          setBusyAction(null);
+        }
+      },
       resolveEscalation: (id: string, decision: EscalationDecision) =>
         runAction(`escalation:${id}`, async () => {
           await clientRef.current.resolveEscalation(id, decision);
         }),
+      restartEngine: async () => {
+        setStartingEngine(true);
+        setError(null);
+        try {
+          if (isTauri()) {
+            const status = await restartDaemon();
+            if (status) {
+              setDaemonStatus(status);
+            }
+          }
+          await connectLive(true);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not restart the engine.");
+        } finally {
+          setStartingEngine(false);
+        }
+      },
+      loadEngineLogs: async () => {
+        const lines = await getDaemonLogs();
+        setDaemonLogs(lines);
+        return lines;
+      },
     }),
-    [runAction],
+    [connectLive, runAction],
   );
 
-  const hasLlmKey = Boolean(
-    keys?.providers.some(
-      (provider) =>
-        provider.configured && (provider.provider === "gemini" || provider.provider === "openai_compat" || provider.provider === "openai"),
-    ),
-  );
+  const hasLlmKey = llmKeyConfigured(keys);
 
   return {
     mode,
     liveAvailable,
     connecting,
+    startingEngine,
     error,
     projects,
     keys,
@@ -208,6 +340,9 @@ export function useResearchLoop() {
     selected,
     busyAction,
     hasLlmKey,
+    daemonStatus,
+    daemonLogs,
+    healthVersion,
     connectLive,
     enterPreview,
     ...api,
