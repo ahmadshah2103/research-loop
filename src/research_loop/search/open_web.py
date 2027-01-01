@@ -59,6 +59,11 @@ class OpenWebAdapter:
         self.max_retry_wait_seconds = max(0.0, max_retry_wait_seconds)
         self.clock_fn: ClockFn = clock_fn or time.time
         self.sleep_fn: SleepFn = sleep_fn or time.sleep
+        self._ddg_consecutive_202 = 0
+        self._ddg_skip_remaining = 0
+        self._ddg_cooldown_until = 0.0
+        self.ddg_cooldown_queries = 6
+        self.ddg_cooldown_seconds = 600.0
 
     def close(self) -> None:
         if self._owns_client and self._client is not None:
@@ -69,12 +74,13 @@ class OpenWebAdapter:
         if not text:
             return []
         collected: list[SearchResult] = []
-        for producer in (
-            self._duckduckgo_html,
-            self._duckduckgo_lite,
-            self._openalex,
-            self._wikipedia,
-        ):
+        producers = []
+        if not self._ddg_in_cooldown():
+            producers.extend((self._duckduckgo_html, self._duckduckgo_lite))
+        elif self._ddg_skip_remaining > 0:
+            self._ddg_skip_remaining -= 1
+        producers.extend((self._openalex, self._wikipedia))
+        for producer in producers:
             try:
                 batch = producer(text, limit=limit)
             except (SearchError, httpx.HTTPError, ValueError, json.JSONDecodeError):
@@ -85,16 +91,43 @@ class OpenWebAdapter:
         return _dedupe(collected)[:limit]
 
     def _duckduckgo_html(self, query: str, *, limit: int) -> list[SearchResult]:
-        response = self._get(DDG_HTML, params={"q": query}, accept="text/html")
+        response = self._get_ddg(DDG_HTML, params={"q": query})
         if response is None or is_ddg_challenge(response.text, response.status_code):
             return []
+        self._ddg_consecutive_202 = 0
         return parse_ddg_html(response.text, limit=limit)
 
     def _duckduckgo_lite(self, query: str, *, limit: int) -> list[SearchResult]:
-        response = self._get(DDG_LITE, params={"q": query}, accept="text/html")
+        response = self._get_ddg(DDG_LITE, params={"q": query})
         if response is None or is_ddg_challenge(response.text, response.status_code):
             return []
+        self._ddg_consecutive_202 = 0
         return parse_ddg_lite(response.text, limit=limit)
+
+    def _ddg_in_cooldown(self) -> bool:
+        if self._ddg_skip_remaining > 0:
+            return True
+        return self.clock_fn() < self._ddg_cooldown_until
+
+    def _note_ddg_status(self, status_code: int | None) -> None:
+        if status_code == 202:
+            self._ddg_consecutive_202 += 1
+            if self._ddg_consecutive_202 >= 2:
+                self._ddg_skip_remaining = self.ddg_cooldown_queries
+                self._ddg_cooldown_until = self.clock_fn() + self.ddg_cooldown_seconds
+                self._ddg_consecutive_202 = 0
+            return
+        if status_code == 200:
+            self._ddg_consecutive_202 = 0
+
+    def _get_ddg(self, url: str, *, params: dict[str, str]) -> httpx.Response | None:
+        response = self._send(url, params=params, accept="text/html")
+        if response is None:
+            return None
+        self._note_ddg_status(response.status_code)
+        if response.status_code != 200:
+            return None
+        return response
 
     def _openalex(self, query: str, *, limit: int) -> list[SearchResult]:
         params = {"search": query, "per-page": str(max(1, min(limit, 10)))}

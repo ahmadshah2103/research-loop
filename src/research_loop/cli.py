@@ -42,7 +42,7 @@ search:
   adapters: [context_dev, arxiv, open_web]
   mode: merge
   max_queries_per_cycle: 3
-  max_results_per_query: 5
+  max_results_per_query: 8
   fetch_top_pages: 2
   timeout_seconds: 20
   max_fetch_bytes: 500000

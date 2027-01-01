@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from research_loop.loop.grounding import (
@@ -76,6 +77,7 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
         for entry in surviving:
             breaks = entry.metadata.get("where_it_breaks") or _extract_breaks(entry.content)
             content, _ = strip_ungrounded_urls(entry.content.strip(), allowed)
+            content = _format_listish(content)
             mapping = _analogy_mapping_text(content)
             lines.append(f"- `{entry.id}` {mapping}")
             lines.append(f"  - where_it_breaks: {breaks or '(missing)'}")
@@ -90,9 +92,14 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
         for entry in dead_ends:
             killed = entry.metadata.get("what_killed_it") or _extract_killed(entry.content)
             sources = _entry_sources(entry, allowed)
-            content, _ = strip_ungrounded_urls(entry.content.strip(), allowed)
-            lines.append(f"- `{entry.id}` {content}")
+            statement = _dead_end_statement(entry.content)
+            statement, _ = strip_ungrounded_urls(statement, allowed)
+            statement = _format_listish(statement)
+            lines.append(f"- `{entry.id}` {statement}")
             lines.append(f"  - what killed it: {killed or '(unspecified)'}")
+            repaired = str(entry.metadata.get("repaired_mechanism") or "").strip()
+            if repaired:
+                lines.append(f"  - repaired mechanism: {repaired}")
             if sources:
                 lines.append(f"  - sources: {_format_inline_citations(sources)}")
         lines.append("")
@@ -106,6 +113,21 @@ def generate_dossier(store: StateStore, *, output: str | Path | None = None) -> 
         in {"", "open", "active", "unverified"}
     ]
     lines.extend(_render_entries(open_tensions, allowed) or ["_(none)_", ""])
+    repairs = [
+        entry
+        for entry in open_tensions
+        if entry.metadata.get("repaired_mechanism") or "repair after" in entry.content.lower()
+    ]
+    last_repair = str(checkpoint.metadata.get("last_repaired_mechanism") or "").strip()
+    if repairs or last_repair:
+        lines.extend(["## Constructive repairs", ""])
+        if last_repair:
+            lines.append(f"- Latest repaired mechanism: {last_repair}")
+        for entry in repairs:
+            mechanism = str(entry.metadata.get("repaired_mechanism") or "").strip()
+            content, _ = strip_ungrounded_urls(entry.content.strip(), allowed)
+            lines.append(f"- `{entry.id}` {mechanism or content}")
+        lines.append("")
     lines.extend(["## Concrete experiment proposals", ""])
     proposals = _experiment_proposals(
         discoveries,
@@ -139,6 +161,7 @@ def _render_entries(entries: list[Entry], allowed: set[str]) -> list[str]:
         status = entry.metadata.get("status") or ""
         suffix = f" ({status})" if status else ""
         content, _ = strip_ungrounded_urls(entry.content.strip(), allowed)
+        content = _format_listish(content)
         sources = _entry_sources(entry, allowed)
         citation = f" {_format_inline_citations(sources)}" if sources else ""
         lines.append(f"- `{entry.id}`{suffix} {content}{citation}")
@@ -167,6 +190,43 @@ def _entry_sources(entry: Entry, allowed: set[str]) -> list[str]:
 
 def _format_inline_citations(urls: list[str]) -> str:
     return " ".join(f"[{url}]({url})" for url in urls)
+
+
+def _dead_end_statement(content: str) -> str:
+    lines = []
+    for line in (content or "").splitlines():
+        lowered = line.strip().lower()
+        if lowered.startswith("what killed it"):
+            continue
+        if lowered.startswith("sources:"):
+            continue
+        if lowered.startswith("reasoning:"):
+            continue
+        lines.append(line)
+    text = "\n".join(line for line in lines if line.strip()).strip()
+    return text or content
+
+
+_PY_LIST_RE = re.compile(r"\[(?:\s*['\"][^'\"]+['\"]\s*,?)+\]")
+
+
+def _format_listish(value: object) -> str:
+    if isinstance(value, (list, tuple)):
+        items = [str(item).strip() for item in value if str(item).strip()]
+        return "; ".join(items)
+    text = str(value or "")
+
+    def _replace(match: object) -> str:
+        raw = match.group(0)  # type: ignore[attr-defined]
+        inner = raw[1:-1].strip()
+        parts = []
+        for chunk in inner.split(","):
+            item = chunk.strip().strip("'\"")
+            if item:
+                parts.append(item)
+        return "; ".join(parts) if parts else raw
+
+    return _PY_LIST_RE.sub(_replace, text)
 
 
 def _analogy_mapping_text(content: str) -> str:
@@ -230,12 +290,15 @@ def _experiment_proposals(
                     cite = ""
                     if isinstance(sources, list) and sources:
                         cite = " Sources: " + ", ".join(str(url) for url in sources)
+                    elif sources:
+                        cite = " Sources: " + _format_listish(sources)
                     proposals.append(
-                        f"Setup: {setup} Metric: {metric} Threshold: {threshold} "
-                        f"Falsify if: {falsify}.{cite}"
+                        f"Setup: {_format_listish(setup)} Metric: {_format_listish(metric)} "
+                        f"Threshold: {_format_listish(threshold)} "
+                        f"Falsify if: {_format_listish(falsify)}.{cite}"
                     )
             elif str(item).strip():
-                proposals.append(str(item).strip())
+                proposals.append(_format_listish(item))
         if proposals:
             return proposals[:12]
     for entry in discoveries:

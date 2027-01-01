@@ -21,15 +21,21 @@ EXPLORE_SYSTEM = """You are the Explore / Associate stage: an unconstrained gene
 Use the grounded search evidence. Every claim must stay tied to source URLs from the evidence pack.
 Do not invent URLs. Only cite URLs that appear in search_results or fetched_pages.
 Extract prediction errors: where credible sources contradict current beliefs or each other.
+Do not merely summarize retrieved papers. Actively synthesize cross-domain structural mechanisms
+and map them onto the target: overlay routing, OS capability tables, sequential statistical tests
+such as Wald-SPRT, hardware branch prediction, error-correcting codes, and similar mechanisms.
 Propose structural cross-domain analogies. EVERY analogy MUST include a non-empty where_it_breaks field
 that states the breakpoint where the mapping fails. Analogies without where_it_breaks are invalid.
 Do not propose a near-duplicate of an analogy domain already present in living_state.analogies
 (example: do not add another water/fluid analogy if one already exists).
+Whenever a candidate belief contains a quantitative/numeric claim (latency, recall, percentage,
+memory multiple, dataset size, or similar), include a short verbatim evidence_quote copied from
+the cited source snippet or fetched page text.
 Return ONLY JSON with keys:
 queries (list of strings you used or recommend),
 prediction_errors (list of {claim, contradiction, sources}),
 analogies (list of {source_domain, target_domain, mapping, where_it_breaks}),
-candidate_beliefs (list of strings),
+candidate_beliefs (list of strings, or objects {statement, evidence_quote}),
 evidence (list of {note, url}).
 """
 
@@ -42,6 +48,10 @@ A "survives" verdict REQUIRES at least one grounded source URL from the evidence
 check (metric, threshold, dataset size, recall/latency number, selectivity range, or cited counterexample that failed).
 Use only grounded URLs from the evidence pack. Do not invent citations.
 Any URL that did not appear in search_results, fetched_pages, or adversarial_search will be discarded.
+Whenever the verdict, reasoning, narrowed_statement, what_killed_it, or quantitative_check contains a
+quantitative/numeric claim, include a short verbatim evidence_quote copied from the cited source.
+When you falsify or narrow a design, act as a constructive critic: emit repaired_mechanism, a concrete
+redesign that directly overcomes the exact failure mode you just proved. Do not stop at "it failed".
 Return ONLY JSON with keys:
 verdict ("survives" | "narrowed" | "falsified"),
 reasoning,
@@ -50,7 +60,9 @@ confounders (list of strings),
 sources (list of http/https URLs),
 narrowed_statement (string or null),
 what_killed_it (string; REQUIRED and non-empty when verdict is falsified),
-quantitative_check (string describing the number, regime, or cited counterexample used).
+quantitative_check (string describing the number, regime, or cited counterexample used),
+evidence_quote (short verbatim quote from a cited source; REQUIRED for quantitative claims),
+repaired_mechanism (string; REQUIRED and non-empty when verdict is narrowed or falsified).
 """
 
 COMPRESS_SYSTEM = """You are the Stage 4 Compressor for a surprise-driven research loop.
@@ -62,11 +74,16 @@ Write genuinely concrete, falsifiable experiment proposals with setup, metric, n
 and a falsification condition. Do not emit truncated string templates.
 Only attach citations that appear in allowed_urls. Beliefs or discoveries with zero grounded URLs
 must be routed to tensions with status "unverified" instead of beliefs/discoveries.
+Do not copy falsify.sources onto a belief or discovery that has no sources of its own.
+Whenever a belief or discovery contains a quantitative/numeric claim, include evidence_quote, a short
+verbatim excerpt from the cited source. If a repaired_mechanism is present on the falsify verdict,
+record it as an open tension so the next cycle can test the repair.
+If a tension updates an existing open tension, set tension_id to that existing id instead of duplicating it.
 Return ONLY JSON with keys:
-beliefs (list of {statement, sources, action}),
-tensions (list of {statement, sources, status, contradicting_evidence}),
+beliefs (list of {statement, sources, action, evidence_quote}),
+tensions (list of {statement, sources, status, contradicting_evidence, tension_id}),
 analogies (list of {source_domain, target_domain, mapping, where_it_breaks, sources}),
-discoveries (list of {statement, sources}),
+discoveries (list of {statement, sources, evidence_quote}),
 dead_ends (list of {statement, what_killed_it, sources}),
 experiment_proposals (list of {setup, metric, threshold, falsification_condition, sources}),
 belief_shift (boolean),

@@ -2,7 +2,7 @@
 
 24/7 autonomous research engine for people without large local GPUs. It rotates Gemini API keys first, falls back across OpenAI-compatible providers, and sleeps cleanly until quota refill instead of crashing or busy-looping. The engine *discovers* — following surprise and prediction error — rather than turning into an infinite scraper.
 
-Milestone 1 shipped the key-pool router and crash-safe state store. Milestone 2 added grounded search, the 4-stage cognitive loop, CLI, and dossier. Milestone 3 adds the Filtered ANN benchmark brief, 24/7 packaging, and an opt-in live search smoke test.
+Milestone 1 shipped the key-pool router and crash-safe state store. Milestone 2 added grounded search, the 4-stage cognitive loop, CLI, and dossier. Milestone 3 adds the Filtered ANN benchmark brief, 24/7 packaging, and an opt-in live search smoke test. v0.2 fixed live-benchmark routing, merge search, compression, and citations. v0.3 adds verbatim-quote grounding for numeric claims, engineering-result preservation, compressor/dossier repairs, and a constructive critic.
 
 ## 2-minute quickstart
 
@@ -111,8 +111,9 @@ The smoke run queries live arXiv, OpenAlex, and DuckDuckGo with short Filtered A
 3. **Aggressive compression (Day 30 = Day 1).** Hard item and byte caps on living files; overflow moves to `archive/`.
 4. **Dry-vein / stagnation breaker.** After 3 dry cycles the next Target stage is a forced zoom-out or lateral pivot.
 5. **Resilient 24/7 routing.** Rotate keys, fall back across providers, isolate revoked keys, and sleep until the earliest refill window.
-6. **Ground every claim.** Search results and dossier citations carry verified `http`/`https` URLs. Beliefs and discoveries with zero grounded URLs stay in `tensions.md` as unverified.
-7. **Compress with a separate LLM pass.** Stage 4 merges beliefs, drops near-duplicate analogies, and writes concrete experiment proposals, with a deterministic fallback if the compressor JSON is invalid.
+6. **Ground every claim.** Search results and dossier citations carry verified `http`/`https` URLs. Beliefs and discoveries with zero grounded URLs stay in `tensions.md` as unverified. Quantitative claims also need a verbatim `evidence_quote` that appears in the cited source text.
+7. **Compress with a separate LLM pass.** Stage 4 merges beliefs, drops near-duplicate analogies, updates matching tensions in place, and writes concrete experiment proposals, with a deterministic fallback if the compressor JSON is invalid.
+8. **Keep engineering evidence in view.** Merged search returns 8 hits by default and reserves slots for non-academic web/docs results. arXiv fetches prefer HTML full text, already-fetched URLs are skipped on later cycles, and DuckDuckGo cools down after repeated HTTP 202 challenges.
 
 ## Components
 
@@ -126,11 +127,11 @@ Atomic `state.json` checkpoints, five living markdown files, archive overflow, a
 
 ### Grounded search (`research_loop.search`)
 
-Context.dev (optional), arXiv Atom API with AND-token queries, DuckDuckGo / OpenAlex / Wikipedia fallback, URL fetcher, canonical dedupe, merge or fallback routing, and a per-cycle query budget.
+Context.dev (optional), arXiv Atom API with AND-token queries, DuckDuckGo / OpenAlex / Wikipedia fallback, URL fetcher (arXiv HTML preferred), canonical dedupe, merge routing with reserved engineering/web slots, cross-cycle fetch dedupe, and a per-cycle query budget.
 
 ### 4-stage cognitive loop (`research_loop.loop`)
 
-Target → Explore → Falsify → Compress, with per-stage temperatures, keyword `search_queries`, mandatory `where_it_breaks`, quantitative Stage 3 falsification, an LLM compressor, a hard citation gate, and a code-level URL grounding filter.
+Target → Explore → Falsify → Compress, with per-stage temperatures, keyword `search_queries`, mandatory `where_it_breaks`, quantitative Stage 3 falsification plus `repaired_mechanism`, an LLM compressor, a hard citation gate, verbatim-quote checks for numeric claims, and a code-level URL grounding filter.
 
 ### CLI
 

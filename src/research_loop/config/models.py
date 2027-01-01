@@ -99,7 +99,7 @@ class StateConfig:
 class SearchConfig:
     adapters: list[str] = field(default_factory=lambda: list(DEFAULT_SEARCH_ADAPTERS))
     max_queries_per_cycle: int = 3
-    max_results_per_query: int = 5
+    max_results_per_query: int = 8
     fetch_top_pages: int = 2
     timeout_seconds: float = 20.0
     max_fetch_bytes: int = 500_000

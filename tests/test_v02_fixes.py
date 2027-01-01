@@ -271,6 +271,7 @@ def test_llm_compressor_merges_beliefs_dedupes_analogies_and_writes_proposals(
                             "statement": "Sharpened: recall stays above 0.9 only when selectivity exceeds 5%.",
                             "sources": [GROUNDED],
                             "action": "sharpen",
+                            "evidence_quote": "recall stays above 0.9 only when selectivity exceeds 5%",
                         }
                     ],
                     "tensions": [
@@ -301,6 +302,7 @@ def test_llm_compressor_merges_beliefs_dedupes_analogies_and_writes_proposals(
                         {
                             "statement": "Surviving: hybrid filtering helps above 5% selectivity.",
                             "sources": [GROUNDED],
+                            "evidence_quote": "hybrid filtering helps above 5% selectivity.",
                         }
                     ],
                     "dead_ends": [],
@@ -319,10 +321,23 @@ def test_llm_compressor_merges_beliefs_dedupes_analogies_and_writes_proposals(
             ]
         }
     )
+    adapter = FakeSearchAdapter(
+        [
+            SearchResult(
+                title="Filtered ANN recall",
+                url=GROUNDED,
+                snippet=(
+                    "recall stays above 0.9 only when selectivity exceeds 5%. "
+                    "hybrid filtering helps above 5% selectivity."
+                ),
+                source="fake",
+            )
+        ]
+    )
     loop = CognitiveLoop(
         store,
         llm,
-        SearchRouter([FakeSearchAdapter()], max_queries_per_cycle=3),
+        SearchRouter([adapter], max_queries_per_cycle=3),
         fetch_top_pages=0,
     )
     loop.run_cycle()
