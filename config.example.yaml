@@ -1,0 +1,57 @@
+providers:
+  - name: gemini
+    type: gemini
+    priority: 0
+    model: gemini-2.5-flash
+    api_keys:
+      - ${GEMINI_API_KEY_1}
+      - ${GEMINI_API_KEY_2}
+    rpm: 15
+    rpd: 1500
+    rpd_reset: pacific_midnight
+    timeout_seconds: 60
+
+  - name: groq
+    type: openai_compatible
+    priority: 1
+    base_url: https://api.groq.com/openai/v1
+    model: llama-3.3-70b-versatile
+    api_keys:
+      - ${GROQ_API_KEY}
+    extra_headers: {}
+    rpm: 30
+    rpd: 1000
+    rpd_reset: utc_midnight
+
+  - name: ollama
+    type: openai_compatible
+    priority: 2
+    base_url: http://127.0.0.1:11434/v1
+    model: llama3.2
+    api_keys:
+      - ollama
+    rpm: 60
+    rpd_reset: rolling_24h
+
+state:
+  workspace_dir: ./workspace
+  caps:
+    beliefs:
+      max_items: 20
+      max_bytes: 6144
+    tensions:
+      max_items: 16
+      max_bytes: 5120
+    analogies:
+      max_items: 16
+      max_bytes: 4096
+    dead_ends:
+      max_items: 16
+      max_bytes: 5120
+    discoveries:
+      max_items: 20
+      max_bytes: 6144
+
+router:
+  default_cooldown_seconds: 60
+  transient_cooldown_seconds: 5
