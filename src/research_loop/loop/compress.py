@@ -6,7 +6,9 @@ import re
 from typing import Any
 
 from research_loop.loop.grounding import (
+    contains_quantitative_claim,
     filter_url_list,
+    quantitative_claim_is_grounded,
     record_dropped,
     strip_ungrounded_urls,
 )
@@ -66,9 +68,11 @@ def compress_cycle(
     dry_cycles: int,
     allowed_urls: set[str] | None = None,
     compressed: CompressOutput | None = None,
+    source_texts: dict[str, str] | None = None,
 ) -> CompressResult:
     allowed = set(allowed_urls or [])
     dropped: list[str] = []
+    texts = dict(source_texts or {})
     falsify = _ground_falsify_output(falsify, allowed, dropped)
     explore = _ground_explore_output(explore, allowed, dropped)
     plan = compressed if compressed is not None else deterministic_compress_plan(
@@ -82,6 +86,7 @@ def compress_cycle(
         falsify=falsify,
         allowed=allowed,
         dropped=dropped,
+        source_texts=texts,
     )
     record_dropped(dropped, where="compress")
 
@@ -132,16 +137,27 @@ def deterministic_compress_plan(
                 statement=f"Narrowed belief: {statement}",
                 sources=sources,
                 action="sharpen",
+                evidence_quote=falsify.evidence_quote or "",
             )
         )
     else:
-        for belief in explore.candidate_beliefs:
-            beliefs.append(CompressBelief(statement=belief, sources=sources, action="add"))
+        quotes = list(explore.candidate_belief_quotes)
+        for index, belief in enumerate(explore.candidate_beliefs):
+            quote = quotes[index] if index < len(quotes) else ""
+            beliefs.append(
+                CompressBelief(
+                    statement=belief,
+                    sources=sources,
+                    action="add",
+                    evidence_quote=quote or (falsify.evidence_quote or ""),
+                )
+            )
         if explore.candidate_beliefs:
             discoveries.append(
                 CompressDiscovery(
                     statement=f"Surviving hypothesis: {target.statement}\n{falsify.reasoning}",
                     sources=sources,
+                    evidence_quote=falsify.evidence_quote or "",
                 )
             )
 
@@ -164,6 +180,20 @@ def deterministic_compress_plan(
                 sources=[str(item) for item in (error.get("sources") or [])],
                 status="open",
                 contradicting_evidence=contradiction,
+            )
+        )
+
+    if falsify.repaired_mechanism:
+        tensions.append(
+            CompressTension(
+                statement=(
+                    f"Repair after {falsify.verdict}: {falsify.repaired_mechanism}\n"
+                    f"Target: {target.statement}"
+                ),
+                sources=sources,
+                status="open",
+                contradicting_evidence=falsify.what_killed_it or falsify.reasoning,
+                tension_id=target.tension_id,
             )
         )
 
@@ -197,21 +227,28 @@ def apply_compress_plan(
     falsify: FalsifyOutput,
     allowed: set[str],
     dropped: list[str],
+    source_texts: dict[str, str] | None = None,
 ) -> _Applied:
     applied = _Applied()
     surviving = falsify.verdict in {"survives", "narrowed"}
+    texts = dict(source_texts or {})
+    preexisting_belief_ids = {entry.id for entry in store.read_entries("beliefs")}
 
     if falsify.verdict == "falsified":
-        _write_dead_ends(store, plan, target, falsify, allowed, dropped)
+        _write_dead_ends(store, plan, target, falsify, allowed, dropped, texts)
         applied.cited_counterexample = bool(falsify.sources) or bool(falsify.what_killed_it)
         applied.tension_resolved = _resolve_tension(store, target, falsify) or True
 
     if surviving:
-        wrote_belief = _write_beliefs(store, plan, target, falsify, allowed, dropped)
-        wrote_discovery = _write_discoveries(store, plan, falsify, allowed, dropped)
+        wrote_belief = _write_beliefs(
+            store, plan, target, falsify, allowed, dropped, texts
+        )
+        wrote_discovery = _write_discoveries(store, plan, falsify, allowed, dropped, texts)
         applied.belief_shift = wrote_belief
         if falsify.verdict == "narrowed" and wrote_belief:
-            _supersede_matching_beliefs(store, target.statement)
+            _supersede_matching_beliefs(
+                store, target.statement, preexisting_ids=preexisting_belief_ids
+            )
         if (
             falsify.verdict == "survives"
             and target.tension_id
@@ -224,6 +261,8 @@ def apply_compress_plan(
         _ = wrote_discovery
 
     _write_tensions(store, plan, target, allowed, dropped)
+    if falsify.repaired_mechanism and falsify.verdict in {"narrowed", "falsified"}:
+        _write_repaired_mechanism_tension(store, target, falsify, allowed, dropped)
     if falsify.verdict != "falsified":
         _write_analogies(store, plan, falsify, allowed, dropped)
 
@@ -253,6 +292,7 @@ def _write_beliefs(
     falsify: FalsifyOutput,
     allowed: set[str],
     dropped: list[str],
+    source_texts: dict[str, str],
 ) -> bool:
     wrote = False
     candidates = list(plan.beliefs)
@@ -263,12 +303,15 @@ def _write_beliefs(
                 statement=f"Narrowed belief: {statement}",
                 sources=list(falsify.sources),
                 action="sharpen",
+                evidence_quote=falsify.evidence_quote or "",
             )
         ]
     for belief in candidates:
         content, drop = strip_ungrounded_urls(belief.statement, allowed)
         dropped.extend(drop)
-        sources = _claim_sources(content, belief.sources or falsify.sources, allowed, dropped)
+        # Never inherit falsify.sources: uncited claims must hit the citation gate.
+        sources = _claim_sources(content, list(belief.sources), allowed, dropped)
+        quote = (belief.evidence_quote or falsify.evidence_quote or "").strip()
         if not sources:
             _write_unverified_tension(
                 store,
@@ -276,6 +319,23 @@ def _write_beliefs(
                 kind="belief",
                 allowed=allowed,
                 dropped=dropped,
+                reason="lacked grounded citations after URL filtering",
+            )
+            continue
+        grounded, reason = quantitative_claim_is_grounded(
+            content or belief.statement,
+            evidence_quote=quote,
+            sources=sources,
+            source_texts=source_texts,
+        )
+        if not grounded:
+            _write_unverified_tension(
+                store,
+                content or belief.statement,
+                kind="belief",
+                allowed=allowed,
+                dropped=dropped,
+                reason=reason,
             )
             continue
         store.add_entry(
@@ -287,6 +347,7 @@ def _write_beliefs(
                 "sources": sources,
                 "from_verdict": falsify.verdict,
                 "action": belief.action,
+                "evidence_quote": quote,
             },
         )
         wrote = True
@@ -299,6 +360,7 @@ def _write_discoveries(
     falsify: FalsifyOutput,
     allowed: set[str],
     dropped: list[str],
+    source_texts: dict[str, str],
 ) -> bool:
     if falsify.verdict != "survives":
         return False
@@ -306,7 +368,8 @@ def _write_discoveries(
     for discovery in plan.discoveries:
         content, drop = strip_ungrounded_urls(discovery.statement, allowed)
         dropped.extend(drop)
-        sources = _claim_sources(content, discovery.sources or falsify.sources, allowed, dropped)
+        sources = _claim_sources(content, list(discovery.sources), allowed, dropped)
+        quote = (discovery.evidence_quote or falsify.evidence_quote or "").strip()
         if not sources:
             _write_unverified_tension(
                 store,
@@ -314,13 +377,35 @@ def _write_discoveries(
                 kind="discovery",
                 allowed=allowed,
                 dropped=dropped,
+                reason="lacked grounded citations after URL filtering",
+            )
+            continue
+        grounded, reason = quantitative_claim_is_grounded(
+            content or discovery.statement,
+            evidence_quote=quote,
+            sources=sources,
+            source_texts=source_texts,
+        )
+        if not grounded:
+            _write_unverified_tension(
+                store,
+                content or discovery.statement,
+                kind="discovery",
+                allowed=allowed,
+                dropped=dropped,
+                reason=reason,
             )
             continue
         store.add_entry(
             "discoveries",
             content,
             entry_id=new_entry_id("dis"),
-            metadata={"status": "active", "sources": sources, "pinned": False},
+            metadata={
+                "status": "active",
+                "sources": sources,
+                "pinned": False,
+                "evidence_quote": quote,
+            },
         )
         wrote = True
     return wrote
@@ -333,6 +418,7 @@ def _write_dead_ends(
     falsify: FalsifyOutput,
     allowed: set[str],
     dropped: list[str],
+    source_texts: dict[str, str],
 ) -> None:
     items = list(plan.dead_ends)
     if not items:
@@ -354,6 +440,33 @@ def _write_dead_ends(
         content, drop = strip_ungrounded_urls(content, allowed)
         dropped.extend(drop)
         sources = _claim_sources(content, item.sources or falsify.sources, allowed, dropped)
+        quantitative_blob = " ".join(
+            part
+            for part in (
+                item.statement,
+                item.what_killed_it,
+                falsify.reasoning,
+                falsify.quantitative_check or "",
+            )
+            if part
+        )
+        if contains_quantitative_claim(quantitative_blob):
+            grounded, reason = quantitative_claim_is_grounded(
+                quantitative_blob,
+                evidence_quote=falsify.evidence_quote,
+                sources=sources,
+                source_texts=source_texts,
+            )
+            if not grounded:
+                _write_unverified_tension(
+                    store,
+                    content,
+                    kind="falsification",
+                    allowed=allowed,
+                    dropped=dropped,
+                    reason=reason,
+                )
+                continue
         store.add_entry(
             "dead_ends",
             content,
@@ -363,6 +476,8 @@ def _write_dead_ends(
                 "what_killed_it": item.what_killed_it,
                 "sources": sources,
                 "verdict": "falsified",
+                "evidence_quote": falsify.evidence_quote or "",
+                "repaired_mechanism": falsify.repaired_mechanism or "",
             },
         )
 
@@ -383,16 +498,29 @@ def _write_tensions(
         content, drop = strip_ungrounded_urls(body, allowed)
         dropped.extend(drop)
         status = tension.status if tension.status in {"open", "resolved", "unverified"} else "open"
+        match_id = tension.tension_id
+        metadata = {
+            "status": status,
+            "sources": sources,
+            "contradicting_evidence": tension.contradicting_evidence,
+            "target": target.statement,
+        }
+        existing = _matching_open_tension(store, content, match_id)
+        if existing is not None:
+            merged = dict(existing.metadata)
+            merged.update(metadata)
+            store.update_entry(
+                "tensions",
+                existing.id,
+                content=content,
+                metadata=merged,
+            )
+            continue
         store.add_entry(
             "tensions",
             content,
             entry_id=new_entry_id("ten"),
-            metadata={
-                "status": status,
-                "sources": sources,
-                "contradicting_evidence": tension.contradicting_evidence,
-                "target": target.statement,
-            },
+            metadata=metadata,
         )
 
 
@@ -438,23 +566,67 @@ def _write_unverified_tension(
     kind: str,
     allowed: set[str],
     dropped: list[str],
+    reason: str = "lacked grounded citations after URL filtering",
 ) -> None:
     content, drop = strip_ungrounded_urls(statement, allowed)
     dropped.extend(drop)
-    note = (
-        f"Unverified {kind}: lacked grounded citations after URL filtering.\n"
-        f"{content or statement}"
-    )
+    note = f"Unverified {kind}: {reason}.\n{content or statement}"
+    existing = _matching_open_tension(store, note, None)
+    metadata = {
+        "status": "unverified",
+        "unverified_kind": kind,
+        "sources": [],
+        "note": f"status: unverified — {reason}",
+    }
+    if existing is not None:
+        store.update_entry("tensions", existing.id, content=note, metadata=metadata)
+        return
     store.add_entry(
         "tensions",
         note,
         entry_id=new_entry_id("ten"),
-        metadata={
-            "status": "unverified",
-            "unverified_kind": kind,
-            "sources": [],
-            "note": "status: unverified — lacked grounded citations",
-        },
+        metadata=metadata,
+    )
+
+
+def _write_repaired_mechanism_tension(
+    store: StateStore,
+    target: TargetOutput,
+    falsify: FalsifyOutput,
+    allowed: set[str],
+    dropped: list[str],
+) -> None:
+    mechanism = (falsify.repaired_mechanism or "").strip()
+    if not mechanism:
+        return
+    sources, drop_src = filter_url_list(list(falsify.sources), allowed)
+    dropped.extend(drop_src)
+    body = f"Repair after {falsify.verdict}: {mechanism}\nTarget: {target.statement}"
+    content, drop = strip_ungrounded_urls(body, allowed)
+    dropped.extend(drop)
+    metadata = {
+        "status": "open",
+        "sources": sources,
+        "repaired_mechanism": mechanism,
+        "from_verdict": falsify.verdict,
+        "target": target.statement,
+    }
+    existing = _matching_open_tension(store, content, target.tension_id)
+    if existing is not None and "Repair after" in existing.content:
+        store.update_entry("tensions", existing.id, content=content, metadata=metadata)
+        return
+    # Prefer updating a prior repair tension with the same mechanism text.
+    for entry in store.read_entries("tensions"):
+        if str(entry.metadata.get("status") or "open").lower() not in {"", "open", "active"}:
+            continue
+        if mechanism.lower() in entry.content.lower() and "repair after" in entry.content.lower():
+            store.update_entry("tensions", entry.id, content=content, metadata=metadata)
+            return
+    store.add_entry(
+        "tensions",
+        content,
+        entry_id=new_entry_id("ten"),
+        metadata=metadata,
     )
 
 
@@ -548,18 +720,31 @@ def _unique(values: list[str]) -> list[str]:
     return out
 
 
-def _supersede_matching_beliefs(store: StateStore, statement: str) -> None:
+def _supersede_matching_beliefs(
+    store: StateStore,
+    statement: str,
+    *,
+    preexisting_ids: set[str] | None = None,
+) -> None:
     needle = statement.strip().lower()
     if not needle:
         return
+    allowed_ids = set(preexisting_ids) if preexisting_ids is not None else None
     for entry in store.read_entries("beliefs"):
+        if allowed_ids is not None and entry.id not in allowed_ids:
+            continue
         if needle[:48] in entry.content.lower() and entry.metadata.get("status") != "superseded":
             metadata = dict(entry.metadata)
             metadata["status"] = "superseded"
             store.update_entry("beliefs", entry.id, metadata=metadata)
 
 
-def living_snapshot(store: StateStore, *, max_chars: int = 1200) -> dict[str, str]:
+def living_snapshot(
+    store: StateStore,
+    *,
+    max_chars: int | None = 1200,
+    full: bool = False,
+) -> dict[str, str]:
     snapshot: dict[str, str] = {}
     for name in ("beliefs", "tensions", "analogies", "dead_ends", "discoveries"):
         chunks: list[str] = []
@@ -567,8 +752,45 @@ def living_snapshot(store: StateStore, *, max_chars: int = 1200) -> dict[str, st
             status = entry.metadata.get("status") or ""
             chunks.append(f"- [{entry.id} status={status}] {entry.content.strip()}")
         text = "\n".join(chunks) if chunks else "(empty)"
-        snapshot[name] = text[:max_chars]
+        if full:
+            cap = store.caps[name].max_bytes
+            snapshot[name] = text[:cap]
+        elif max_chars is None:
+            snapshot[name] = text
+        else:
+            snapshot[name] = text[:max_chars]
     return snapshot
+
+
+def _matching_open_tension(
+    store: StateStore, statement: str, tension_id: str | None
+) -> Any:
+    entries = store.read_entries("tensions")
+    if tension_id:
+        for entry in entries:
+            if entry.id == tension_id:
+                return entry
+    needle = (statement or "").strip().lower()
+    if not needle:
+        return None
+    needle_tokens = _tokens(statement)
+    for entry in entries:
+        status = str(entry.metadata.get("status") or "open").lower()
+        if status not in {"", "open", "active", "unverified"}:
+            continue
+        hay = entry.content.strip().lower()
+        if not hay:
+            continue
+        if needle == hay or needle in hay or hay in needle:
+            return entry
+        other_tokens = _tokens(entry.content)
+        if needle_tokens and other_tokens:
+            overlap = len(needle_tokens & other_tokens) / max(
+                1, min(len(needle_tokens), len(other_tokens))
+            )
+            if overlap >= 0.7:
+                return entry
+    return None
 
 
 def open_tensions(store: StateStore) -> list[Any]:

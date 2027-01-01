@@ -298,7 +298,7 @@ def _parse_search(raw: Any, env: dict[str, str]) -> SearchConfig:
         return SearchConfig(
             adapters=adapters or list(DEFAULT_SEARCH_ADAPTERS),
             max_queries_per_cycle=int(data.get("max_queries_per_cycle", 3)),
-            max_results_per_query=int(data.get("max_results_per_query", 5)),
+            max_results_per_query=int(data.get("max_results_per_query", 8)),
             fetch_top_pages=int(data.get("fetch_top_pages", 2)),
             timeout_seconds=float(data.get("timeout_seconds", 20)),
             max_fetch_bytes=int(data.get("max_fetch_bytes", 500_000)),

@@ -34,7 +34,7 @@ class SearchRouter:
         adapters: list[SearchAdapter],
         *,
         max_queries_per_cycle: int = 3,
-        max_results_per_query: int = 5,
+        max_results_per_query: int = 8,
         fetcher: UrlFetcher | None = None,
         mode: str | None = None,
     ) -> None:
@@ -116,7 +116,8 @@ class SearchRouter:
                 errors.append(error)
                 continue
             batches.append(dedupe_results(batch))
-        return interleave_results(batches, cap), errors
+        merged = interleave_results(batches, cap)
+        return reserve_engineering_slots(merged, batches, cap), errors
 
 
 def _query_adapter(
@@ -158,6 +159,65 @@ def dedupe_results(results: list[SearchResult]) -> list[SearchResult]:
         seen.add(key)
         out.append(item)
     return out
+
+
+_ACADEMIC_HOSTS = ("arxiv.org", "doi.org", "openalex.org")
+MIN_ENGINEERING_SLOTS = 2
+
+
+def is_academic_url(url: str) -> bool:
+    canon = canonicalize_url(url)
+    host = canon.split("/")[2] if "://" in canon else ""
+    return any(host == academic or host.endswith("." + academic) for academic in _ACADEMIC_HOSTS)
+
+
+def reserve_engineering_slots(
+    merged: list[SearchResult],
+    batches: list[list[SearchResult]],
+    cap: int,
+    *,
+    min_slots: int = MIN_ENGINEERING_SLOTS,
+) -> list[SearchResult]:
+    """Keep at least *min_slots* non-academic engineering/web hits when they exist."""
+    if cap <= 0:
+        return []
+    web_pool: list[SearchResult] = []
+    seen_web: set[str] = set()
+    for batch in batches:
+        for item in batch:
+            if is_academic_url(item.url):
+                continue
+            key = canonicalize_url(item.url)
+            if key in seen_web:
+                continue
+            seen_web.add(key)
+            web_pool.append(item)
+    if not web_pool:
+        return merged[:cap]
+    reserved = min(min_slots, len(web_pool), cap)
+    selected = list(merged[:cap])
+    present = {canonicalize_url(item.url) for item in selected if not is_academic_url(item.url)}
+    needed = [item for item in web_pool if canonicalize_url(item.url) not in present]
+    while len(present) < reserved and needed:
+        replacement = needed.pop(0)
+        # Drop the last academic hit to free a slot, otherwise append if under cap.
+        drop_at = next(
+            (
+                index
+                for index in range(len(selected) - 1, -1, -1)
+                if is_academic_url(selected[index].url)
+            ),
+            None,
+        )
+        if drop_at is None:
+            if len(selected) < cap:
+                selected.append(replacement)
+            else:
+                break
+        else:
+            selected[drop_at] = replacement
+        present.add(canonicalize_url(replacement.url))
+    return selected[:cap]
 
 
 def interleave_results(batches: list[list[SearchResult]], cap: int) -> list[SearchResult]:

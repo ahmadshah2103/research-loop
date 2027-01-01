@@ -93,6 +93,7 @@ class ExploreOutput:
     prediction_errors: list[dict[str, Any]] = field(default_factory=list)
     analogies: list[Analogy] = field(default_factory=list)
     candidate_beliefs: list[str] = field(default_factory=list)
+    candidate_belief_quotes: list[str] = field(default_factory=list)
     evidence: list[dict[str, Any]] = field(default_factory=list)
     search_results: list[dict[str, Any]] = field(default_factory=list)
     fetched_pages: list[dict[str, Any]] = field(default_factory=list)
@@ -103,6 +104,7 @@ class ExploreOutput:
             "prediction_errors": list(self.prediction_errors),
             "analogies": [item.to_dict() for item in self.analogies],
             "candidate_beliefs": list(self.candidate_beliefs),
+            "candidate_belief_quotes": list(self.candidate_belief_quotes),
             "evidence": list(self.evidence),
             "search_results": list(self.search_results),
             "fetched_pages": list(self.fetched_pages),
@@ -113,15 +115,24 @@ class ExploreOutput:
         analogies = parse_analogies(data.get("analogies") or [])
         errors = _ground_items(data.get("prediction_errors") or [], url_keys=("sources", "urls"))
         evidence = _ground_items(data.get("evidence") or [], url_keys=("url", "sources"))
+        candidate_beliefs, candidate_quotes = _parse_candidate_beliefs(
+            data.get("candidate_beliefs") or []
+        )
+        extra_quotes = [
+            str(item).strip()
+            for item in (data.get("candidate_belief_quotes") or [])
+            if str(item).strip() or item == ""
+        ]
+        if extra_quotes and not any(candidate_quotes):
+            candidate_quotes = extra_quotes[: len(candidate_beliefs)]
+            while len(candidate_quotes) < len(candidate_beliefs):
+                candidate_quotes.append("")
         return cls(
             queries=[str(q).strip() for q in (data.get("queries") or []) if str(q).strip()],
             prediction_errors=errors,
             analogies=analogies,
-            candidate_beliefs=[
-                str(item).strip()
-                for item in (data.get("candidate_beliefs") or [])
-                if str(item).strip()
-            ],
+            candidate_beliefs=candidate_beliefs,
+            candidate_belief_quotes=candidate_quotes,
             evidence=evidence,
             search_results=list(data.get("search_results") or []),
             fetched_pages=list(data.get("fetched_pages") or []),
@@ -138,6 +149,8 @@ class FalsifyOutput:
     narrowed_statement: str | None = None
     what_killed_it: str | None = None
     quantitative_check: str | None = None
+    evidence_quote: str | None = None
+    repaired_mechanism: str | None = None
     search_results: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -150,6 +163,8 @@ class FalsifyOutput:
             "narrowed_statement": self.narrowed_statement,
             "what_killed_it": self.what_killed_it,
             "quantitative_check": self.quantitative_check,
+            "evidence_quote": self.evidence_quote,
+            "repaired_mechanism": self.repaired_mechanism,
             "search_results": list(self.search_results),
         }
 
@@ -177,6 +192,12 @@ class FalsifyOutput:
             what_killed_it=str(what_killed).strip() if what_killed else None,
             quantitative_check=(
                 str(data["quantitative_check"]).strip() if data.get("quantitative_check") else None
+            ),
+            evidence_quote=(
+                str(data["evidence_quote"]).strip() if data.get("evidence_quote") else None
+            ),
+            repaired_mechanism=(
+                str(data["repaired_mechanism"]).strip() if data.get("repaired_mechanism") else None
             ),
             search_results=list(data.get("search_results") or []),
         )
@@ -212,6 +233,7 @@ class CompressBelief:
     statement: str
     sources: list[str] = field(default_factory=list)
     action: str = "add"
+    evidence_quote: str = ""
 
 
 @dataclass
@@ -220,12 +242,14 @@ class CompressTension:
     sources: list[str] = field(default_factory=list)
     status: str = "open"
     contradicting_evidence: str = ""
+    tension_id: str | None = None
 
 
 @dataclass
 class CompressDiscovery:
     statement: str
     sources: list[str] = field(default_factory=list)
+    evidence_quote: str = ""
 
 
 @dataclass
@@ -258,7 +282,12 @@ class CompressOutput:
     def to_dict(self) -> dict[str, Any]:
         return {
             "beliefs": [
-                {"statement": item.statement, "sources": list(item.sources), "action": item.action}
+                {
+                    "statement": item.statement,
+                    "sources": list(item.sources),
+                    "action": item.action,
+                    "evidence_quote": item.evidence_quote,
+                }
                 for item in self.beliefs
             ],
             "tensions": [
@@ -267,6 +296,7 @@ class CompressOutput:
                     "sources": list(item.sources),
                     "status": item.status,
                     "contradicting_evidence": item.contradicting_evidence,
+                    "tension_id": item.tension_id,
                 }
                 for item in self.tensions
             ],
@@ -281,7 +311,11 @@ class CompressOutput:
                 for item in self.analogies
             ],
             "discoveries": [
-                {"statement": item.statement, "sources": list(item.sources)}
+                {
+                    "statement": item.statement,
+                    "sources": list(item.sources),
+                    "evidence_quote": item.evidence_quote,
+                }
                 for item in self.discoveries
             ],
             "dead_ends": [
@@ -357,6 +391,7 @@ def _parse_belief(item: Any, index: int) -> CompressBelief:
         statement=statement,
         sources=_only_http_urls(item.get("sources") or []),
         action=action,
+        evidence_quote=str(item.get("evidence_quote") or "").strip(),
     )
 
 
@@ -372,11 +407,13 @@ def _parse_tension(item: Any, index: int) -> CompressTension:
     if not statement:
         raise JSONParseError(f"tensions[{index}] missing statement")
     status = str(item.get("status") or "open").strip().lower() or "open"
+    tension_id = item.get("tension_id")
     return CompressTension(
         statement=statement,
         sources=_only_http_urls(item.get("sources") or []),
         status=status,
         contradicting_evidence=str(item.get("contradicting_evidence") or "").strip(),
+        tension_id=str(tension_id).strip() if tension_id else None,
     )
 
 
@@ -409,6 +446,7 @@ def _parse_discovery(item: Any, index: int) -> CompressDiscovery:
     return CompressDiscovery(
         statement=statement,
         sources=_only_http_urls(item.get("sources") or []),
+        evidence_quote=str(item.get("evidence_quote") or "").strip(),
     )
 
 
@@ -445,6 +483,25 @@ def _parse_proposal(item: Any, index: int) -> ExperimentProposal:
         falsification_condition=falsify,
         sources=_only_http_urls(item.get("sources") or []),
     )
+
+
+def _parse_candidate_beliefs(raw: Any) -> tuple[list[str], list[str]]:
+    statements: list[str] = []
+    quotes: list[str] = []
+    if not isinstance(raw, list):
+        return statements, quotes
+    for item in raw:
+        if isinstance(item, dict):
+            statement = str(item.get("statement") or item.get("belief") or "").strip()
+            quote = str(item.get("evidence_quote") or "").strip()
+        else:
+            statement = str(item).strip()
+            quote = ""
+        if not statement:
+            continue
+        statements.append(statement)
+        quotes.append(quote)
+    return statements, quotes
 
 
 def parse_analogies(raw: Any) -> list[Analogy]:

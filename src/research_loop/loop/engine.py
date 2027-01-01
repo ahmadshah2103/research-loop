@@ -20,6 +20,7 @@ from research_loop.loop.compress import (
 )
 from research_loop.loop.grounding import (
     allowed_urls_for_cycle,
+    collect_source_texts,
     filter_url_list,
     ground_mapping_urls,
     record_dropped,
@@ -45,6 +46,7 @@ from research_loop.router.types import LLMRequest, LLMResponse
 from research_loop.search.errors import QueryBudgetExceeded
 from research_loop.search.fetch import fetched_to_dict
 from research_loop.search.router import SearchRouter
+from research_loop.search.urls import canonicalize_url
 from research_loop.state.checkpoint import Checkpoint
 from research_loop.state.store import StateStore
 
@@ -249,6 +251,11 @@ class CognitiveLoop:
         falsify: FalsifyOutput,
     ) -> CompressResult:
         allowed = self._allowed_urls(explore, falsify)
+        source_texts = collect_source_texts(
+            search_results=list(explore.search_results),
+            fetched_pages=list(explore.fetched_pages),
+            extra_results=list(falsify.search_results),
+        )
         compressed = self._stage_compress_llm(target, explore, falsify, allowed)
         result = compress_cycle(
             self.store,
@@ -258,6 +265,7 @@ class CognitiveLoop:
             dry_cycles=checkpoint.dry_cycles,
             allowed_urls=allowed,
             compressed=compressed,
+            source_texts=source_texts,
         )
         checkpoint = self.store.load_checkpoint()
         checkpoint.cycle_number += 1
@@ -268,7 +276,12 @@ class CognitiveLoop:
         checkpoint.metadata["last_target"] = target.statement
         checkpoint.metadata["last_pivot"] = target.is_pivot
         if result.experiment_proposals:
-            checkpoint.metadata["experiment_proposals"] = list(result.experiment_proposals)
+            checkpoint.metadata["experiment_proposals"] = _merge_experiment_proposals(
+                checkpoint.metadata.get("experiment_proposals"),
+                result.experiment_proposals,
+            )
+        if falsify.repaired_mechanism:
+            checkpoint.metadata["last_repaired_mechanism"] = falsify.repaired_mechanism
         prior = list(checkpoint.metadata.get("grounded_urls") or [])
         merged = []
         seen: set[str] = set()
@@ -371,11 +384,13 @@ class CognitiveLoop:
             "target": target.to_dict(),
             "explore": explore.to_dict(),
             "falsify": falsify.to_dict(),
-            "living_state": living_snapshot(self.store),
+            "living_state": living_snapshot(self.store, full=True),
             "allowed_urls": sorted(allowed),
             "instruction": (
                 "Merge and sharpen beliefs, keep contradicting evidence on tensions, "
-                "reject near-duplicate analogy domains, and emit concrete experiment proposals."
+                "reject near-duplicate analogy domains, update matching open tensions in place, "
+                "and emit concrete experiment proposals. Pass evidence_quote for quantitative claims. "
+                "If falsify.repaired_mechanism is present, record it as an open tension."
             ),
         }
         try:
@@ -413,19 +428,47 @@ class CognitiveLoop:
     def _fetch_top(self, evidence_pack: list[dict[str, Any]]) -> list[dict[str, Any]]:
         fetched: list[dict[str, Any]] = []
         seen: set[str] = set()
+        already = self._already_fetched_urls()
         for block in evidence_pack:
             for item in block.get("results") or []:
                 url = str(item.get("url") or "")
                 if not url or url in seen:
                     continue
                 seen.add(url)
+                canon = _canonical_or_raw(url)
+                if canon in already:
+                    continue
                 page = self.search.fetch(url)
                 if page is None:
                     continue
                 fetched.append(fetched_to_dict(page))
+                already.add(canon)
+                already.add(_canonical_or_raw(page.url))
                 if len(fetched) >= self.fetch_top_pages:
+                    self._record_fetched_urls(already)
                     return fetched
+        self._record_fetched_urls(already)
         return fetched
+
+    def _already_fetched_urls(self) -> set[str]:
+        checkpoint = self.store.load_checkpoint()
+        found: set[str] = set()
+        for url in checkpoint.metadata.get("fetched_urls") or []:
+            found.add(_canonical_or_raw(str(url)))
+        return found
+
+    def _record_fetched_urls(self, urls: set[str]) -> None:
+        checkpoint = self.store.load_checkpoint()
+        prior = [str(item) for item in (checkpoint.metadata.get("fetched_urls") or [])]
+        merged: list[str] = []
+        seen: set[str] = set()
+        for url in prior + sorted(urls):
+            canon = _canonical_or_raw(url)
+            if canon and canon not in seen:
+                seen.add(canon)
+                merged.append(canon)
+        checkpoint.metadata["fetched_urls"] = merged
+        self.store.save_checkpoint(checkpoint)
 
     def _checkpoint_stage(self, next_stage: str, scratch: dict[str, Any]) -> None:
         checkpoint = self.store.load_checkpoint()
@@ -468,15 +511,21 @@ class CognitiveLoop:
             grounded_evidence.append(row)
             dropped.extend(drop)
         beliefs = []
-        for belief in explore.candidate_beliefs:
+        quotes = []
+        raw_quotes = list(explore.candidate_belief_quotes)
+        for index, belief in enumerate(explore.candidate_beliefs):
             text, drop = strip_ungrounded_urls(belief, allowed)
-            beliefs.append(text)
             dropped.extend(drop)
+            if not text:
+                continue
+            beliefs.append(text)
+            quotes.append(raw_quotes[index] if index < len(raw_quotes) else "")
         record_dropped(dropped, where="explore")
         self._cycle_dropped.extend(dropped)
         explore.prediction_errors = grounded_errors
         explore.evidence = grounded_evidence
-        explore.candidate_beliefs = [item for item in beliefs if item]
+        explore.candidate_beliefs = beliefs
+        explore.candidate_belief_quotes = quotes
         return explore
 
     def _ground_falsify(self, falsify: FalsifyOutput, explore: ExploreOutput) -> FalsifyOutput:
@@ -492,12 +541,17 @@ class CognitiveLoop:
         if narrowed:
             narrowed, drop_narrow = strip_ungrounded_urls(narrowed, allowed)
             dropped.extend(drop_narrow)
+        repaired = falsify.repaired_mechanism
+        if repaired:
+            repaired, drop_repair = strip_ungrounded_urls(repaired, allowed)
+            dropped.extend(drop_repair)
         record_dropped(dropped, where="falsify")
         self._cycle_dropped.extend(dropped)
         falsify.sources = kept
         falsify.reasoning = reasoning
         falsify.what_killed_it = killed
         falsify.narrowed_statement = narrowed
+        falsify.repaired_mechanism = repaired
         return falsify
 
 
@@ -506,5 +560,34 @@ def _read_brief(workspace: Path) -> str:
     if not path.is_file():
         return ""
     return path.read_text(encoding="utf-8")
+
+
+def _canonical_or_raw(url: str) -> str:
+    try:
+        return canonicalize_url(url)
+    except Exception:
+        return url
+
+
+def _merge_experiment_proposals(prior: object, incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _key(item: dict[str, Any]) -> str:
+        return "|".join(
+            str(item.get(field) or "").strip().lower()
+            for field in ("setup", "metric", "threshold", "falsification_condition")
+        )
+
+    for block in (prior if isinstance(prior, list) else [], incoming):
+        for item in block:
+            if not isinstance(item, dict):
+                continue
+            key = _key(item)
+            if not key.strip("|") or key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+    return merged[:12]
 
 

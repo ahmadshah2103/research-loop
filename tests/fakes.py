@@ -63,6 +63,8 @@ class FakeLLM:
                 "narrowed_statement": None,
                 "what_killed_it": None,
                 "quantitative_check": "Ablation raised reconstruction error by 18% on held-out patches.",
+                "evidence_quote": "Removing lateral inhibition increased reconstruction error.",
+                "repaired_mechanism": None,
             },
             "compress": {
                 "beliefs": [
@@ -210,16 +212,25 @@ def _compress_from_prompt(prompt: str) -> dict[str, Any] | None:
                 "statement": f"Narrowed belief: {statement}",
                 "sources": sources,
                 "action": "sharpen",
+                "evidence_quote": str(falsify.get("evidence_quote") or ""),
             }
         )
     else:
         for belief in explore.get("candidate_beliefs") or []:
-            beliefs.append({"statement": str(belief), "sources": sources, "action": "add"})
+            beliefs.append(
+                {
+                    "statement": str(belief),
+                    "sources": sources,
+                    "action": "add",
+                    "evidence_quote": str(falsify.get("evidence_quote") or ""),
+                }
+            )
         if beliefs:
             discoveries.append(
                 {
                     "statement": f"Surviving hypothesis: {target.get('statement') or ''}",
                     "sources": sources,
+                    "evidence_quote": str(falsify.get("evidence_quote") or ""),
                 }
             )
     for analogy in explore.get("analogies") or []:

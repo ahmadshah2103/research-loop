@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from research_loop.search.urls import require_http_url
+from research_loop.search.urls import canonicalize_url, require_http_url
 
 _SKIP_TAGS = {"script", "style", "noscript", "svg", "iframe"}
 _TEXT_PREFIXES = (
@@ -53,6 +53,15 @@ class UrlFetcher:
             self._client.close()
 
     def fetch(self, url: str) -> FetchedPage | None:
+        target = require_http_url(url)
+        html_url = arxiv_html_url(target)
+        if html_url:
+            page = self._fetch_once(html_url)
+            if page is not None:
+                return page
+        return self._fetch_once(target)
+
+    def _fetch_once(self, url: str) -> FetchedPage | None:
         target = require_http_url(url)
         client = self._ensure_client()
         status_code = 0
@@ -174,6 +183,21 @@ class _HTMLTextExtractor(HTMLParser):
 
     def text(self) -> str:
         return "".join(self._parts)
+
+
+def arxiv_html_url(url: str) -> str | None:
+    """Return the arXiv HTML full-text URL for an abs/pdf/html citation, else None."""
+    try:
+        canon = canonicalize_url(url)
+    except Exception:
+        return None
+    prefix = "https://arxiv.org/abs/"
+    if not canon.startswith(prefix):
+        return None
+    paper_id = canon[len(prefix) :]
+    if not paper_id:
+        return None
+    return f"https://arxiv.org/html/{paper_id}"
 
 
 def fetched_to_dict(page: FetchedPage) -> dict[str, Any]:
