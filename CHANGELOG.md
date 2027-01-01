@@ -2,6 +2,10 @@
 
 All notable changes to `research-loop` are documented here.
 
+## Unreleased
+
+- Add a GitHub Releases workflow that builds Linux, Windows, and macOS desktop installers plus the Python wheel and sdist when a `v*` tag is pushed.
+
 ## 0.7.0 — 2027-01-01
 
 Release-hardening for open-source launch.
