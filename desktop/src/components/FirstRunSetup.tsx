@@ -36,8 +36,8 @@ export function FirstRunSetup({ busy, error, onSave }: Props) {
       <p className="first-run-kicker">Welcome</p>
       <h1>Start your first research loop</h1>
       <p className="muted">
-        The local engine is running. Paste a Gemini or OpenAI key once, then create a project. Keys stay
-        on this machine.
+        The local engine is running and this install is empty. Paste a Gemini or OpenAI key once, then
+        create your first project. Keys stay on this machine.
       </p>
       <form onSubmit={(event) => void submit(event)}>
         <div className="first-run-providers" role="radiogroup" aria-label="Provider">

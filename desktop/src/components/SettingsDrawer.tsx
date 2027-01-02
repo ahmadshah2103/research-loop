@@ -36,7 +36,7 @@ export function SettingsDrawer({ open, keys, busy, preview, onClose, onSave }: P
     <Dialog open={open} title="Settings" labelledBy="settings-title" variant="drawer" onClose={onClose}>
       <p className="muted">
         Paste keys once. They are sent to the local daemon and never shown back in full.
-        {preview ? " Preview mode keeps them in this session only." : ""}
+        {preview ? " Preview mode cannot save keys for a live run." : ""}
       </p>
       {KEY_PROVIDERS.map((provider) => {
         const status = keys?.providers.find((item) => item.provider === provider.id);

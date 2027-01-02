@@ -309,7 +309,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://${HOST}:${PORT}`);
   try {
     if (req.method === "GET" && (url.pathname === "/health" || url.pathname === "/api/v1/health")) {
-      json(res, 200, { status: "ok", daemon: true, version: "0.9.0" });
+      json(res, 200, { status: "ok", daemon: true, version: "0.10.0" });
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/v1/doctor") {

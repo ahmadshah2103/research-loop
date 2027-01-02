@@ -76,7 +76,7 @@ export function Sidebar({
         ? "is-preview"
         : "is-offline";
   const kind = engineKind(daemonStatus, liveAvailable);
-  const version = healthVersion || daemonStatus?.version || "0.9.0";
+  const version = healthVersion || daemonStatus?.version || "0.10.0";
   const pillKind = kind === "bundled" ? "bundled" : kind === "offline" ? "offline" : kind === "local" ? "local" : "external";
 
   return (

@@ -115,29 +115,33 @@ describe("escalations", () => {
     expect(items[0]?.status).toBe("pending");
   });
 
-  it("lets a human approve or deny a preview escalation", async () => {
+  it("starts preview mode with no seeded escalations", async () => {
+    const { previewStore } = await import("./preview");
+    previewStore.reset();
     const client = new PreviewClient();
-    const pending = (await client.listEscalations()).filter((item) => item.status === "pending");
-    expect(pending.length).toBeGreaterThan(0);
-    const denied = await client.resolveEscalation(pending[0]!.id, "deny");
-    expect(denied?.status).toBe("denied");
+    await expect(client.listEscalations()).resolves.toEqual([]);
   });
 });
 
 describe("PreviewClient", () => {
-  it("supports create, start, stop, and continue", async () => {
+  it("starts empty and refuses to fake a live run", async () => {
+    const { previewStore } = await import("./preview");
+    previewStore.reset();
     const client = new PreviewClient();
+    await expect(client.listProjects()).resolves.toEqual([]);
     const created = await client.createProject({
       name: "Preview project",
       topic: "Topic",
       goal: "Goal",
     });
     expect(created.status).toBe("stopped");
-    const started = await client.startProject(created.id);
-    expect(started.status).toBe("running");
+    expect(created.tokens_burned).toBe(0);
+    await expect(client.startProject(created.id)).rejects.toThrow(/cannot start a live run/i);
+    const listed = await client.listProjects();
+    expect(listed[0]?.tokens_burned).toBe(0);
+    expect(listed[0]?.status).toBe("stopped");
     const stopped = await client.stopProject(created.id);
     expect(stopped.status).toBe("stopped");
-    const continued = await client.continueProject(created.id);
-    expect(continued.status).toBe("running");
+    await expect(client.continueProject(created.id)).rejects.toThrow(/cannot start a live run/i);
   });
 });

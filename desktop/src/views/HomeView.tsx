@@ -75,7 +75,7 @@ export function HomeView({
       </header>
 
       <div className="canvas-body">
-        {!hasLlmKey && !preview && projects.length > 0 ? (
+        {!hasLlmKey && projects.length > 0 ? (
           <InlineAlert variant="neutral" heading="API key required">
             Add a Gemini or OpenAI-compatible API key in Settings to start runs.
           </InlineAlert>
@@ -95,7 +95,15 @@ export function HomeView({
         {approvalsOnly ? null : (
           <TableView
             isEmpty={projects.length === 0}
-            empty={<div className="empty">No research projects yet. Create one from the sidebar.</div>}
+            empty={
+              <div className="empty">
+                {preview
+                  ? "Preview mode stays empty. Connect the local engine to create a real project."
+                  : hasLlmKey
+                    ? "No research projects yet. Create your first project from the sidebar."
+                    : "No research projects yet. Add an API key, then create your first project."}
+              </div>
+            }
           >
             <table className="projects">
               <thead>
@@ -113,7 +121,7 @@ export function HomeView({
               <tbody>
                 {projects.map((project) => {
                   const action = quickAction(project);
-                  const locked = !hasLlmKey && !preview;
+                  const locked = !hasLlmKey || preview;
                   return (
                     <tr key={project.id} onClick={() => onOpen(project.id)}>
                       <td>

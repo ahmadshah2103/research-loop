@@ -11,8 +11,10 @@ interface Props {
   live: boolean;
   logs: string[];
   busy: boolean;
+  error: string | null;
   onClose: () => void;
   onRestart: () => Promise<void>;
+  onConnect: () => Promise<boolean>;
   onLoadLogs: () => Promise<string[]>;
 }
 
@@ -23,8 +25,10 @@ export function EngineDrawer({
   live,
   logs,
   busy,
+  error,
   onClose,
   onRestart,
+  onConnect,
   onLoadLogs,
 }: Props) {
   const [showLogs, setShowLogs] = useState(false);
@@ -42,6 +46,7 @@ export function EngineDrawer({
       <p className="muted">
         {status?.message || (live ? "Local engine is reachable." : "Local engine is not reachable.")}
       </p>
+      {error ? <p className="muted">{error}</p> : null}
       <dl className="engine-meta">
         <div>
           <dt>Status</dt>
@@ -57,6 +62,9 @@ export function EngineDrawer({
         </div>
       </dl>
       <div className="actions engine-actions">
+        <Button variant="secondary" disabled={busy} onClick={() => void onConnect()}>
+          Use live daemon
+        </Button>
         <Button variant="secondary" disabled={busy} onClick={() => void onRestart()}>
           Restart engine
         </Button>

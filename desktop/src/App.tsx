@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { EngineDrawer } from "./components/EngineDrawer";
+import { EngineSetup } from "./components/EngineSetup";
 import { FirstRunSetup } from "./components/FirstRunSetup";
 import { NewResearchModal } from "./components/NewResearchModal";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { Sidebar } from "./components/Sidebar";
-import { Button } from "./components/ui/Button";
 import { InlineAlert } from "./components/ui/InlineAlert";
 import { useResearchLoop } from "./hooks/useResearchLoop";
 import { applyTheme, readStoredTheme, readTheme, THEME_STORAGE_KEY, type Theme } from "./lib/theme";
@@ -23,6 +23,7 @@ export function App() {
   const pendingCount = loop.escalations.filter((item) => item.status === "pending").length;
   const selectedId = loop.selected?.id ?? null;
   const booting = loop.startingEngine || (loop.connecting && loop.mode !== "preview");
+  const showEngineSetup = !booting && loop.mode === "offline" && canvasView === "home" && !loop.selected;
   const showFirstRun =
     loop.mode === "live" && !loop.hasLlmKey && !loop.selected && canvasView === "home" && !booting;
 
@@ -82,59 +83,52 @@ export function App() {
             return next;
           })
         }
-        onRetry={() => void loop.connectLive(true)}
+        onRetry={() => void loop.connectLive()}
         onPreview={() => void loop.enterPreview()}
       />
       <div className="canvas">
         {booting ? (
-          <>
-            <div className="rl-alert rl-alert--neutral canvas-boot-banner" aria-hidden="true">
-              <div>
-                <strong className="rl-alert-heading">Preview sample data</strong>
-                <div className="rl-alert-content">Connect the local daemon to run real projects.</div>
+          <section className="canvas-page canvas-boot" aria-busy="true">
+            <header className="canvas-topbar">
+              <div className="canvas-title">
+                <h1>Research</h1>
+                <p className="muted" role="status">
+                  Starting local engine…
+                </p>
               </div>
-              <Button variant="ghost">Use live daemon</Button>
+            </header>
+            <div className="canvas-body">
+              <div className="canvas-skeleton" aria-hidden="true">
+                <div className="canvas-skeleton-banner" />
+                <div className="canvas-skeleton-row" />
+                <div className="canvas-skeleton-row" />
+                <div className="canvas-skeleton-row" />
+                <div className="canvas-skeleton-row" />
+              </div>
             </div>
-            <section className="canvas-page canvas-boot" aria-busy="true">
-              <header className="canvas-topbar">
-                <div className="canvas-title">
-                  <h1>Research</h1>
-                  <p className="muted" role="status">
-                    Starting local engine…
-                  </p>
-                </div>
-              </header>
-              <div className="canvas-body">
-                <div className="canvas-skeleton" aria-hidden="true">
-                  <div className="canvas-skeleton-banner" />
-                  <div className="canvas-skeleton-row" />
-                  <div className="canvas-skeleton-row" />
-                  <div className="canvas-skeleton-row" />
-                  <div className="canvas-skeleton-row" />
-                </div>
-              </div>
-            </section>
-          </>
+          </section>
         ) : null}
         {loop.mode === "preview" && !booting ? (
-          <InlineAlert
-            variant="neutral"
-            heading="Preview sample data"
-            action={
-              <Button variant="ghost" onClick={() => void loop.connectLive(true)}>
-                Use live daemon
-              </Button>
-            }
-          >
-            Connect the local daemon to run real projects.
+          <InlineAlert variant="neutral" heading="Preview only">
+            This is an empty UI preview. It does not run projects, count tokens, or load sample data.
           </InlineAlert>
         ) : null}
-        {loop.error && !booting && !showFirstRun ? (
+        {loop.error && !booting && !showFirstRun && !showEngineSetup ? (
           <InlineAlert variant="negative" heading="Something went wrong">
             {loop.error}
           </InlineAlert>
         ) : null}
-        {booting ? null : showFirstRun ? (
+        {booting ? null : showEngineSetup ? (
+          <div className="canvas-body">
+            <EngineSetup
+              busy={loop.connecting || loop.startingEngine}
+              error={loop.error}
+              diagnostics={loop.daemonLogs}
+              onRetry={() => void loop.connectLive()}
+              onPreview={() => void loop.enterPreview()}
+            />
+          </div>
+        ) : showFirstRun ? (
           <div className="canvas-body">
             <FirstRunSetup
               busy={loop.busyAction === "keys"}
@@ -186,14 +180,16 @@ export function App() {
         live={loop.liveAvailable}
         logs={loop.daemonLogs}
         busy={loop.startingEngine || loop.connecting}
+        error={loop.error}
         onClose={() => setEngineOpen(false)}
         onRestart={loop.restartEngine}
+        onConnect={() => loop.connectLive()}
         onLoadLogs={loop.loadEngineLogs}
       />
       <NewResearchModal
         open={createOpen}
         busy={loop.busyAction === "create"}
-        locked={!loop.hasLlmKey && loop.mode !== "preview"}
+        locked={loop.mode !== "live" || !loop.hasLlmKey}
         onClose={() => setCreateOpen(false)}
         onCreate={async (input) => {
           await loop.createProject(input);
