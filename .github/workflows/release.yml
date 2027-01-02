@@ -100,6 +100,15 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e . pyinstaller
           python scripts/build_sidecar.py --target ${{ matrix.target }}
+      - name: Sign macOS sidecar
+        if: runner.os == 'macOS'
+        working-directory: .
+        run: |
+          sidecar="desktop/src-tauri/binaries/research-loop-server-${{ matrix.target }}"
+          test -f "$sidecar"
+          chmod +x "$sidecar"
+          codesign --force --sign - "$sidecar"
+          codesign --verify --verbose "$sidecar"
       - name: Build desktop bundles
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -110,6 +119,10 @@ jobs:
           cd "src-tauri/target/${{ matrix.target }}/release/bundle/macos"
           app=$(find . -maxdepth 1 -name '*.app' -print -quit)
           test -n "$app"
+          sidecar=$(find "$app/Contents/MacOS" "$app/Contents/Resources" -name 'research-loop-server*' -type f -print -quit)
+          test -n "$sidecar"
+          test -x "$sidecar"
+          codesign --force --sign - "$sidecar"
           version=$(node -p "require('$GITHUB_WORKSPACE/desktop/package.json').version")
           COPYFILE_DISABLE=1 tar czf "Research Loop_${version}_${{ matrix.chip }}.app.tar.gz" "$app"
       - name: Collect bundle files

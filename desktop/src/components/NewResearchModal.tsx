@@ -102,7 +102,7 @@ export function NewResearchModal({ open, busy, locked, onClose, onCreate }: Prop
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" type="submit" disabled={busy || !valid}>
+          <Button variant="primary" type="submit" disabled={busy || !valid || locked}>
             Create project
           </Button>
         </div>

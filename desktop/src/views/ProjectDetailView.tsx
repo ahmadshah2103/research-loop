@@ -60,8 +60,8 @@ export function ProjectDetailView({
     return items;
   }, [project.blockers, project.last_error]);
 
-  const startEnabled = canStart(project.status) && busyAction === null && (hasLlmKey || preview);
-  const continueEnabled = canContinue(project.status) && busyAction === null && (hasLlmKey || preview);
+  const startEnabled = canStart(project.status) && busyAction === null && hasLlmKey && !preview;
+  const continueEnabled = canContinue(project.status) && busyAction === null && hasLlmKey && !preview;
   const stopEnabled = canStop(project.status) && busyAction === null;
   const primaryAction =
     project.status === "paused" ? "continue" : canStart(project.status) ? "start" : canStop(project.status) ? "stop" : null;

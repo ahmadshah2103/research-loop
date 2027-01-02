@@ -10,7 +10,7 @@ from typing import Any
 
 from research_loop.api.projects import ProjectCatalog
 from research_loop.config import load_config
-from research_loop.config.models import LIVING_FILES
+from research_loop.config.models import LIVING_FILES, AppConfig
 from research_loop.loop.budget import TokenBudgetExceeded
 from research_loop.loop.engine import CognitiveLoop
 from research_loop.router.errors import NoKeysConfiguredError, RouterStoppedError
@@ -20,6 +20,13 @@ from research_loop.state.store import StateStore
 from research_loop.state.telemetry import TelemetryStore
 
 LoopFactory = Callable[..., CognitiveLoop]
+
+NO_KEYS_MESSAGE = "Add a Gemini or OpenAI API key before starting a run."
+
+
+def llm_keys_configured(config: AppConfig) -> bool:
+    """Return True when at least one LLM provider has a usable API key."""
+    return any(provider.api_keys for provider in config.providers)
 
 
 class WorkerManager:
@@ -82,6 +89,11 @@ class WorkerManager:
         workspace = self.catalog.project_dir(project_id)
         if not workspace.is_dir():
             raise FileNotFoundError(f"project {project_id!r} not found")
+        if self.loop_factory is None:
+            config_path = workspace / "config.yaml"
+            config = load_config(config_path if config_path.is_file() else None)
+            if not llm_keys_configured(config):
+                raise ValueError(NO_KEYS_MESSAGE)
         with self._lock:
             existing = self._workers.get(project_id)
             if existing and existing.thread.is_alive():

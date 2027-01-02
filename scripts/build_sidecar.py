@@ -106,6 +106,9 @@ def build_sidecar(*, triple: str | None = None, skip_pyinstaller: bool = False) 
         raise FileNotFoundError(f"PyInstaller did not produce {built}")
     shutil.copy2(built, destination)
     destination.chmod(destination.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+    if sys.platform == "darwin":
+        # Apple Silicon refuses to run an unsigned sidecar inside a downloaded .app.
+        subprocess.check_call(["codesign", "--force", "--sign", "-", str(destination)])
     print(destination)
     return destination
 
