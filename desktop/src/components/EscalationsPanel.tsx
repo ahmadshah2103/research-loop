@@ -1,6 +1,6 @@
 import type { Escalation, EscalationDecision, ProjectSummary } from "../api/types";
 import { formatTimestamp } from "../lib/format";
-import { Button } from "./geist/Button";
+import { Button } from "./ui/Button";
 
 interface Props {
   escalations: Escalation[];

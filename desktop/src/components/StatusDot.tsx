@@ -1,6 +1,6 @@
 import type { ProjectStatus } from "../api/types";
 import { statusLabel } from "../lib/format";
-import { Badge, type BadgeTone } from "./geist/Badge";
+import { Badge, type BadgeTone } from "./ui/Badge";
 
 interface Props {
   status: ProjectStatus;

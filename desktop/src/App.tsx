@@ -4,8 +4,8 @@ import { FirstRunSetup } from "./components/FirstRunSetup";
 import { NewResearchModal } from "./components/NewResearchModal";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { Sidebar } from "./components/Sidebar";
-import { Button } from "./components/geist/Button";
-import { InlineAlert } from "./components/geist/InlineAlert";
+import { Button } from "./components/ui/Button";
+import { InlineAlert } from "./components/ui/InlineAlert";
 import { useResearchLoop } from "./hooks/useResearchLoop";
 import { applyTheme, readStoredTheme, readTheme, THEME_STORAGE_KEY, type Theme } from "./lib/theme";
 import { HomeView } from "./views/HomeView";
@@ -88,10 +88,10 @@ export function App() {
       <div className="canvas">
         {booting ? (
           <>
-            <div className="geist-inline-alert geist-inline-alert--neutral canvas-boot-banner" aria-hidden="true">
+            <div className="rl-alert rl-alert--neutral canvas-boot-banner" aria-hidden="true">
               <div>
-                <strong className="geist-inline-alert-heading">Preview sample data</strong>
-                <div className="geist-inline-alert-content">Connect the local daemon to run real projects.</div>
+                <strong className="rl-alert-heading">Preview sample data</strong>
+                <div className="rl-alert-content">Connect the local daemon to run real projects.</div>
               </div>
               <Button variant="ghost">Use live daemon</Button>
             </div>

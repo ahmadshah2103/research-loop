@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
 
 export function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="geist-kbd">{children}</kbd>;
+  return <kbd className="rl-kbd">{children}</kbd>;
 }

@@ -4,6 +4,8 @@ All notable changes to `research-loop` are documented here.
 
 ## Unreleased
 
+- Redesign the desktop UI with Inter type, light and dark surfaces, 12px controls, 16px cards, and a rounded Research Loop mark for the app, favicon, and Tauri icons.
+
 ## 0.9.0 — 2027-01-02
 
 - Redesign the desktop UI around Vercel’s Geist Design System, including Geist / Geist Mono type, light and dark tokens, and a geometric Research Loop mark for the app, favicon, and Tauri icons.

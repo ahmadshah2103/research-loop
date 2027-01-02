@@ -8,5 +8,5 @@ interface Props {
 }
 
 export function Badge({ tone = "neutral", children }: Props) {
-  return <span className={`geist-badge geist-badge--${tone}`}>{children}</span>;
+  return <span className={`rl-badge rl-badge--${tone}`}>{children}</span>;
 }

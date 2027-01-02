@@ -14,8 +14,8 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource/inter": "^6.0.3",
     "@tauri-apps/api": "^2.5.0",
-    "geist": "^1.10.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

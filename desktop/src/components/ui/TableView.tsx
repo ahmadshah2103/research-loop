@@ -7,5 +7,5 @@ interface Props {
 }
 
 export function TableView({ children, empty, isEmpty }: Props) {
-  return <div className="geist-table-view">{isEmpty ? empty : children}</div>;
+  return <div className="rl-table-view">{isEmpty ? empty : children}</div>;
 }

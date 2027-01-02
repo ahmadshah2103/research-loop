@@ -8,9 +8,9 @@ import {
   specFromQuickForm,
   type ExperimentFilter,
 } from "../lib/experiments";
-import { Badge } from "./geist/Badge";
-import { Button } from "./geist/Button";
-import { InlineAlert } from "./geist/InlineAlert";
+import { Badge } from "./ui/Badge";
+import { Button } from "./ui/Button";
+import { InlineAlert } from "./ui/InlineAlert";
 
 interface Props {
   projectId: string;
@@ -95,7 +95,7 @@ export function ExperimentsPanel({ projectId, preview }: Props) {
             <button
               key={item}
               type="button"
-              className={`geist-tab ${filter === item ? "is-selected" : ""}`}
+              className={`rl-tab ${filter === item ? "is-selected" : ""}`}
               onClick={() => setFilter(item)}
             >
               {item === "all" ? "All" : item === "frontier" ? "Frontier" : "Falsified"}
@@ -113,7 +113,7 @@ export function ExperimentsPanel({ projectId, preview }: Props) {
       {rows.length === 0 ? (
         <div className="empty">No experiment runs in this view yet.</div>
       ) : (
-        <div className="geist-table-view">
+        <div className="rl-table-view">
           <table className="projects experiments">
             <thead>
               <tr>

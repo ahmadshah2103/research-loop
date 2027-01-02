@@ -2,9 +2,9 @@ import { useMemo, useState } from "react";
 import type { KnowledgeEntry, ProjectDetail, SearchHit } from "../api/types";
 import { ExperimentsPanel } from "../components/ExperimentsPanel";
 import { StatusDot } from "../components/StatusDot";
-import { Button } from "../components/geist/Button";
-import { InlineAlert } from "../components/geist/InlineAlert";
-import { Tabs } from "../components/geist/Tabs";
+import { Button } from "../components/ui/Button";
+import { InlineAlert } from "../components/ui/InlineAlert";
+import { Tabs } from "../components/ui/Tabs";
 import {
   canContinue,
   canStart,
@@ -177,7 +177,7 @@ function SearchesPanel({ searches }: { searches: SearchHit[] }) {
     return <div className="empty">No searches recorded yet.</div>;
   }
   return (
-    <div className="geist-table-view">
+    <div className="rl-table-view">
       <table className="projects sources">
         <thead>
           <tr>
