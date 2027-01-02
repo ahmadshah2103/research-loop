@@ -59,7 +59,9 @@ npx tauri build --config src-tauri/tauri.release.conf.json
 
 `desktop-ci` and `cargo check` use the default Tauri config, so they stay green when the sidecar binary is absent. Release builds pass `tauri.release.conf.json` to bundle `externalBin`.
 
-Bundles land in `desktop/src-tauri/target/release/bundle/`. GitHub can build the same packages for Linux, Windows, and macOS: see [Releasing](../CONTRIBUTING.md#releasing).
+Bundles land in `desktop/src-tauri/target/release/bundle/`. GitHub can build the same packages for Linux, Windows, and macOS: see [Releasing](../docs/RELEASING.md).
+
+The desktop app can install later GitHub Releases in place after the updater public key is configured. Until then, Settings links to the Releases page and local `tauri dev` / unsigned CI builds still start.
 
 ## Checks
 

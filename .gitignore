@@ -46,3 +46,8 @@ desktop/src-tauri/binaries/*
 .vscode/
 *.swp
 *~
+
+# Tauri updater signing keys — never commit the private half
+*.key
+*.key.pub
+.tauri/

@@ -2,6 +2,10 @@
 
 All notable changes to `research-loop` are documented here.
 
+## Unreleased
+
+- Add Tauri v2 in-app updates from GitHub Releases `latest.json`, with a Settings checker, a topbar install pill, and optional `TAURI_SIGNING_PRIVATE_KEY` signing that leaves unsigned local and CI builds working.
+
 ## 0.10.0 — 2027-01-02
 
 - Redesign the desktop UI with Inter type, light and dark surfaces, 12px controls, 16px cards, and a rounded Research Loop mark for the app, favicon, and Tauri icons.

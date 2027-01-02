@@ -52,5 +52,13 @@
         "installMode": "currentUser"
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY",
+      "endpoints": [
+        "https://github.com/ahmadshah2103/research-loop/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

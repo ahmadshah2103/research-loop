@@ -16,6 +16,7 @@ const DAEMON_PORT: u16 = 8765;
 const HEALTH_PATHS: [&str; 2] = ["/health", "/api/v1/health"];
 const LOG_LIMIT: usize = 200;
 const SIDECAR_STEM: &str = "research-loop-server";
+const UPDATER_PUBKEY_PLACEHOLDER: &str = "REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY";
 
 #[derive(Clone, Default)]
 struct DaemonState {
@@ -891,9 +892,41 @@ fn shutdown_owned_daemon(state: &DaemonState) {
     stop_owned(state);
 }
 
+fn updater_pubkey_is_configured(pubkey: &str) -> bool {
+    let trimmed = pubkey.trim();
+    !trimmed.is_empty()
+        && trimmed != UPDATER_PUBKEY_PLACEHOLDER
+        && !trimmed.contains("REPLACE_WITH")
+}
+
+fn configured_updater_pubkey(app: &AppHandle) -> Option<String> {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|value| value.get("pubkey"))
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
+}
+
+#[tauri::command]
+fn updater_configured(app: AppHandle) -> bool {
+    configured_updater_pubkey(&app)
+        .as_deref()
+        .map(updater_pubkey_is_configured)
+        .unwrap_or(false)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_process::init());
+
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+
+    builder
         .manage(DaemonState::default())
         .invoke_handler(tauri::generate_handler![
             daemon_status,
@@ -901,7 +934,8 @@ pub fn run() {
             ensure_daemon,
             restart_daemon,
             stop_daemon,
-            get_daemon_logs
+            get_daemon_logs,
+            updater_configured
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -1004,5 +1038,16 @@ mod tests {
             path.display()
         );
         assert!(err.contains("not a file"));
+    }
+
+    #[test]
+    fn updater_placeholder_pubkey_is_treated_as_unconfigured() {
+        assert!(!updater_pubkey_is_configured(""));
+        assert!(!updater_pubkey_is_configured("   "));
+        assert!(!updater_pubkey_is_configured(UPDATER_PUBKEY_PLACEHOLDER));
+        assert!(!updater_pubkey_is_configured("REPLACE_WITH_SOMETHING_ELSE"));
+        assert!(updater_pubkey_is_configured(
+            "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE2MzRBQjEy"
+        ));
     }
 }

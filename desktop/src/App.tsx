@@ -5,7 +5,9 @@ import { FirstRunSetup } from "./components/FirstRunSetup";
 import { NewResearchModal } from "./components/NewResearchModal";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { Sidebar } from "./components/Sidebar";
+import { UpdatePill } from "./components/UpdatePill";
 import { InlineAlert } from "./components/ui/InlineAlert";
+import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useResearchLoop } from "./hooks/useResearchLoop";
 import { applyTheme, readStoredTheme, readTheme, THEME_STORAGE_KEY, type Theme } from "./lib/theme";
 import { HomeView } from "./views/HomeView";
@@ -15,6 +17,7 @@ type CanvasView = "home" | "approvals";
 
 export function App() {
   const loop = useResearchLoop();
+  const updater = useAppUpdater();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [engineOpen, setEngineOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -87,6 +90,7 @@ export function App() {
         onPreview={() => void loop.enterPreview()}
       />
       <div className="canvas">
+        <UpdatePill updater={updater} />
         {booting ? (
           <section className="canvas-page canvas-boot" aria-busy="true">
             <header className="canvas-topbar">
@@ -170,6 +174,7 @@ export function App() {
         keys={loop.keys}
         busy={loop.busyAction === "keys"}
         preview={loop.mode === "preview"}
+        updater={updater}
         onClose={() => setSettingsOpen(false)}
         onSave={loop.saveKeys}
       />
