@@ -2,7 +2,7 @@
 
 24/7 autonomous research engine for people without large local GPUs. It rotates Gemini API keys first, falls back across OpenAI-compatible providers, and sleeps cleanly until quota refill instead of crashing or busy-looping. The engine *discovers* — following surprise and prediction error — rather than turning into an infinite scraper.
 
-v0.8 adds the 24/7 Experimenter Half: sandboxed baseline/candidate runs, an immutable ledger, Pareto frontier, auto-falsifier writeback to `dead_ends.md`, and Stage 1 injection of measured results. History from v0.1 through v0.9 is in [`CHANGELOG.md`](CHANGELOG.md).
+v0.8 adds the 24/7 Experimenter Half: sandboxed baseline/candidate runs, an immutable ledger, Pareto frontier, auto-falsifier writeback to `dead_ends.md`, and Stage 1 injection of measured results. History from v0.1 through v0.10 is in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## 60-second quickstart
 
@@ -281,8 +281,8 @@ Python 3.11+ is required. Runtime dependencies are `httpx` and `pyyaml`. Default
 Push a version tag to build the desktop installers and Python package, then publish a GitHub Release after every job succeeds:
 
 ```bash
-git tag v0.9.0
-git push origin v0.9.0
+git tag v0.10.0
+git push origin v0.10.0
 ```
 
 The workflow reads the matching `CHANGELOG.md` section for that version. If the section is missing, GitHub generates the notes.

@@ -20,7 +20,10 @@ export function ResearchLoopMark({ size = 20, title, className }: Props) {
       role={title ? "img" : undefined}
     >
       {title ? <title>{title}</title> : null}
-      <path fill="currentColor" fillRule="evenodd" d={LOOP_PATH} />
+      <rect width="32" height="32" rx="10" fill="currentColor" />
+      <g transform="translate(5.5 5.5) scale(0.656)">
+        <path fill="#ffffff" fillRule="evenodd" d={LOOP_PATH} />
+      </g>
     </svg>
   );
 }

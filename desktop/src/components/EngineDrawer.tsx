@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { DaemonStatus } from "../api/types";
 import { engineKind } from "../lib/tauri";
-import { Button } from "./geist/Button";
-import { Dialog } from "./geist/Dialog";
+import { Button } from "./ui/Button";
+import { Dialog } from "./ui/Dialog";
 
 interface Props {
   open: boolean;

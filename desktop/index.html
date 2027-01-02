@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" data-theme="dark" data-color-scheme="dark">
+<html lang="en" data-theme="light" data-color-scheme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="color-scheme" content="light dark" />
     <title>Research Loop</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/styles.css" />
@@ -14,9 +14,9 @@
           var theme =
             stored === "light" || stored === "dark"
               ? stored
-              : window.matchMedia("(prefers-color-scheme: light)").matches
-                ? "light"
-                : "dark";
+              : window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
           document.documentElement.dataset.theme = theme;
           document.documentElement.dataset.colorScheme = theme;
           document.documentElement.style.colorScheme = theme;
@@ -30,19 +30,16 @@
         <aside class="sidebar">
           <div class="sidebar-brand">
             <span class="sidebar-mark" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 32 32" fill="none">
-                <path fill="currentColor" fill-rule="evenodd" d="M18 3H8L3 8v14l5 5h10v-5H10.5L8 19.5v-9L10.5 8H18V3Zm-2 5h-4.2L10 10.2v7.6L11.8 20H16v-5h-2.2l-.6-.6v-4.8l.6-.6H16V8ZM14 29h10l5-5V10l-5-5H14v5h7.5L24 12.5v9L21.5 24H14v5Zm2-5h4.2L22 21.8v-7.6L20.2 12H16v5h2.2l.6.6v4.8l-.6.6H16v5Z"/>
+              <svg width="28" height="28" viewBox="0 0 32 32" fill="none">
+                <rect width="32" height="32" rx="10" fill="currentColor"/>
+                <g transform="translate(5.5 5.5) scale(0.656)">
+                  <path fill="#ffffff" fill-rule="evenodd" d="M18 3H8L3 8v14l5 5h10v-5H10.5L8 19.5v-9L10.5 8H18V3Zm-2 5h-4.2L10 10.2v7.6L11.8 20H16v-5h-2.2l-.6-.6v-4.8l.6-.6H16V8ZM14 29h10l5-5V10l-5-5H14v5h7.5L24 12.5v9L21.5 24H14v5Zm2-5h4.2L22 21.8v-7.6L20.2 12H16v5h2.2l.6.6v4.8l-.6.6H16v5Z"/>
+                </g>
               </svg>
             </span>
           </div>
         </aside>
         <div class="canvas">
-          <div class="geist-inline-alert geist-inline-alert--neutral canvas-boot-banner">
-            <div>
-              <strong class="geist-inline-alert-heading">Preview sample data</strong>
-              <div class="geist-inline-alert-content">Connect the local daemon to run real projects.</div>
-            </div>
-          </div>
           <section class="canvas-page canvas-boot">
             <header class="canvas-topbar">
               <div class="canvas-title">
@@ -55,8 +52,8 @@
       </div>
     </div>
     <style>
-      html, body, #root { margin: 0; height: 100%; background: #000; color: #ededed; }
-      html[data-theme="light"], html[data-theme="light"] body, html[data-theme="light"] #root { background: #fff; color: #171717; }
+      html, body, #root { margin: 0; height: 100%; background: #f8f8f8; color: #1b1b1b; }
+      html[data-theme="dark"], html[data-theme="dark"] body, html[data-theme="dark"] #root { background: #141414; color: #ececec; }
       .canvas-boot-banner { visibility: hidden; }
     </style>
     <script type="module" src="/src/main.tsx"></script>

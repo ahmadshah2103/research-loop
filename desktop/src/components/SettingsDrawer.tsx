@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { KEY_PROVIDERS, type KeysResponse, type SaveKeysRequest } from "../api/types";
 import { maskSecret, splitApiKeys } from "../lib/format";
 import { MCP_CLAUDE_CURSOR_SNIPPET, MCP_CODEX_SNIPPET, MCP_HTTP_SNIPPET } from "../lib/mcp";
-import { Button } from "./geist/Button";
-import { Dialog } from "./geist/Dialog";
-import { StatusLight } from "./geist/StatusLight";
+import { Button } from "./ui/Button";
+import { Dialog } from "./ui/Dialog";
+import { StatusLight } from "./ui/StatusLight";
 
 interface Props {
   open: boolean;
@@ -98,7 +98,7 @@ export function SettingsDrawer({ open, keys, busy, preview, onClose, onSave }: P
           actions stay queued until you approve them on Home.
         </p>
         <p className="detail">Claude Code / Cursor</p>
-        <pre className="geist-code">{MCP_CLAUDE_CURSOR_SNIPPET}</pre>
+        <pre className="rl-code">{MCP_CLAUDE_CURSOR_SNIPPET}</pre>
         <div className="actions">
           <Button
             variant="secondary"
@@ -111,7 +111,7 @@ export function SettingsDrawer({ open, keys, busy, preview, onClose, onSave }: P
           </Button>
         </div>
         <p className="detail">Codex</p>
-        <pre className="geist-code">{MCP_CODEX_SNIPPET}</pre>
+        <pre className="rl-code">{MCP_CODEX_SNIPPET}</pre>
         <div className="actions">
           <Button
             variant="secondary"
@@ -124,7 +124,7 @@ export function SettingsDrawer({ open, keys, busy, preview, onClose, onSave }: P
           </Button>
         </div>
         <p className="detail">HTTP transport on the local daemon</p>
-        <pre className="geist-code">{MCP_HTTP_SNIPPET}</pre>
+        <pre className="rl-code">{MCP_HTTP_SNIPPET}</pre>
         <div className="actions">
           <Button
             variant="ghost"

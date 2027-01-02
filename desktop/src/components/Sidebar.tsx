@@ -3,7 +3,7 @@ import { formatElapsed } from "../lib/format";
 import { engineKind } from "../lib/tauri";
 import { ResearchLoopMark } from "./ResearchLoopMark";
 import { StatusDot } from "./StatusDot";
-import { Button } from "./geist/Button";
+import { Button } from "./ui/Button";
 
 interface Props {
   projects: ProjectSummary[];
@@ -76,7 +76,7 @@ export function Sidebar({
         ? "is-preview"
         : "is-offline";
   const kind = engineKind(daemonStatus, liveAvailable);
-  const version = healthVersion || daemonStatus?.version || "0.9.0";
+  const version = healthVersion || daemonStatus?.version || "0.10.0";
   const pillKind = kind === "bundled" ? "bundled" : kind === "offline" ? "offline" : kind === "local" ? "local" : "external";
 
   return (
@@ -84,7 +84,7 @@ export function Sidebar({
       <div className="sidebar-brand">
         <button type="button" className="sidebar-brand-btn" onClick={onHome}>
           <span className="sidebar-mark" aria-hidden="true">
-            <ResearchLoopMark size={20} />
+            <ResearchLoopMark size={28} />
           </span>
           <span className="sidebar-brand-text">
             <strong>Research Loop</strong>

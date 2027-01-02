@@ -1,9 +1,9 @@
 import type { Escalation, EscalationDecision, ProjectSummary } from "../api/types";
 import { EscalationsPanel } from "../components/EscalationsPanel";
 import { StatusDot } from "../components/StatusDot";
-import { ActionButton } from "../components/geist/Button";
-import { InlineAlert } from "../components/geist/InlineAlert";
-import { TableView } from "../components/geist/TableView";
+import { ActionButton } from "../components/ui/Button";
+import { InlineAlert } from "../components/ui/InlineAlert";
+import { TableView } from "../components/ui/TableView";
 import {
   canContinue,
   canStart,

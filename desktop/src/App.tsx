@@ -5,7 +5,7 @@ import { FirstRunSetup } from "./components/FirstRunSetup";
 import { NewResearchModal } from "./components/NewResearchModal";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { Sidebar } from "./components/Sidebar";
-import { InlineAlert } from "./components/geist/InlineAlert";
+import { InlineAlert } from "./components/ui/InlineAlert";
 import { useResearchLoop } from "./hooks/useResearchLoop";
 import { applyTheme, readStoredTheme, readTheme, THEME_STORAGE_KEY, type Theme } from "./lib/theme";
 import { HomeView } from "./views/HomeView";

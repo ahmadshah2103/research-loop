@@ -1,6 +1,6 @@
 import { ResearchLoopMark } from "./ResearchLoopMark";
-import { Button } from "./geist/Button";
-import { InlineAlert } from "./geist/InlineAlert";
+import { Button } from "./ui/Button";
+import { InlineAlert } from "./ui/InlineAlert";
 
 interface Props {
   busy: boolean;

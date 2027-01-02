@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from "react";
-import { Button } from "./geist/Button";
+import { Button } from "./ui/Button";
 
 interface Props {
   children: ReactNode;

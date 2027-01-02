@@ -22,7 +22,7 @@ function resolveVariant(variant: ButtonVariant): "primary" | "secondary" | "ghos
 
 export function Button({ variant = "secondary", className = "", children, type = "button", ...rest }: Props) {
   return (
-    <button type={type} className={`geist-button geist-button--${resolveVariant(variant)} ${className}`.trim()} {...rest}>
+    <button type={type} className={`rl-button rl-button--${resolveVariant(variant)} ${className}`.trim()} {...rest}>
       {children}
     </button>
   );
@@ -38,7 +38,7 @@ export function ActionButton({
   return (
     <button
       type={type}
-      className={`geist-button ${quiet ? "geist-button--secondary" : "geist-button--primary"} geist-button--small ${className}`.trim()}
+      className={`rl-button ${quiet ? "rl-button--secondary" : "rl-button--primary"} rl-button--small ${className}`.trim()}
       {...rest}
     >
       {children}

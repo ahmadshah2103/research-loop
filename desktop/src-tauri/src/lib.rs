@@ -967,8 +967,8 @@ mod tests {
 
     #[test]
     fn extract_json_string_reads_health_version() {
-        let body = "HTTP/1.1 200 OK\r\n\r\n{\"status\":\"ok\",\"version\":\"0.9.0\"}";
-        assert_eq!(extract_json_string(body, "version").as_deref(), Some("0.9.0"));
+        let body = "HTTP/1.1 200 OK\r\n\r\n{\"status\":\"ok\",\"version\":\"0.10.0\"}";
+        assert_eq!(extract_json_string(body, "version").as_deref(), Some("0.10.0"));
         assert_eq!(extract_json_string(body, "missing"), None);
     }
 
