@@ -289,7 +289,7 @@ The workflow reads the matching `CHANGELOG.md` section for that version. If the 
 
 To build artifacts without publishing, open **Actions → Release → Run workflow**. Leave **few** off to build Linux, Windows, Apple Silicon Mac, and Intel Mac. Turn **few** on for Linux and Apple Silicon Mac only. Download the files from the workflow run page.
 
-Updater signatures are optional. Until the `UPDATE_KEY` secret and `plugins.updater.pubkey` in `desktop/src-tauri/tauri.conf.json` are both set, the release still publishes unsigned installers.
+Updater signatures are optional. Until `TAURI_SIGNING_PRIVATE_KEY` and a real `plugins.updater.pubkey` in `desktop/src-tauri/tauri.conf.json` are both set, the release still publishes unsigned installers. After the key is configured, tagged releases also publish `latest.json` for in-app updates. See [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## License
 

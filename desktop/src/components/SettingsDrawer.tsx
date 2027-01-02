@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { KEY_PROVIDERS, type KeysResponse, type SaveKeysRequest } from "../api/types";
+import { RELEASES_URL, type AppUpdaterState } from "../hooks/useAppUpdater";
 import { maskSecret, splitApiKeys } from "../lib/format";
 import { MCP_CLAUDE_CURSOR_SNIPPET, MCP_CODEX_SNIPPET, MCP_HTTP_SNIPPET } from "../lib/mcp";
 import { Button } from "./ui/Button";
@@ -11,15 +12,39 @@ interface Props {
   keys: KeysResponse | null;
   busy: boolean;
   preview: boolean;
+  updater: AppUpdaterState;
   onClose: () => void;
   onSave: (input: SaveKeysRequest) => Promise<void>;
+}
+
+function updaterStatusCopy(updater: AppUpdaterState): string {
+  switch (updater.status) {
+    case "checking":
+      return "Checking GitHub Releases…";
+    case "available":
+      return `Version ${updater.availableVersion} is ready to install.`;
+    case "downloading":
+      return `Downloading update… ${updater.progress}%`;
+    case "ready":
+      return "Update installed. Restarting…";
+    case "up-to-date":
+      return "This is the latest version.";
+    case "unavailable":
+      return updater.inDesktopRuntime
+        ? "In-app updates are unavailable in this build. Download the latest installer from GitHub Releases."
+        : "In-app updates run in the desktop app. Download the latest installer from GitHub Releases.";
+    case "error":
+      return updater.error ?? "Could not check for updates.";
+    default:
+      return "Check GitHub Releases for a newer desktop build.";
+  }
 }
 
 async function copyText(value: string): Promise<void> {
   await navigator.clipboard.writeText(value);
 }
 
-export function SettingsDrawer({ open, keys, busy, preview, onClose, onSave }: Props) {
+export function SettingsDrawer({ open, keys, busy, preview, updater, onClose, onSave }: Props) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [reveal, setReveal] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState<string | null>(null);
@@ -90,6 +115,52 @@ export function SettingsDrawer({ open, keys, busy, preview, onClose, onSave }: P
           </section>
         );
       })}
+
+      <section className="provider-card">
+        <header>
+          <h2>Updates</h2>
+          <StatusLight variant="neutral">v{updater.currentVersion.replace(/^v/, "")}</StatusLight>
+        </header>
+        <p className="muted">{updaterStatusCopy(updater)}</p>
+        {updater.releaseNotes && (updater.status === "available" || updater.status === "ready") ? (
+          <p className="detail">{updater.releaseNotes}</p>
+        ) : null}
+        {updater.status === "downloading" || updater.status === "ready" ? (
+          <div
+            className="update-progress"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={updater.progress}
+            aria-label="Update download progress"
+          >
+            <span style={{ width: `${updater.progress}%` }} />
+          </div>
+        ) : null}
+        <div className="actions">
+          {!updater.inDesktopRuntime || !updater.updaterConfigured || updater.status === "unavailable" ? (
+            <a className="rl-button rl-button--secondary" href={RELEASES_URL} target="_blank" rel="noreferrer">
+              Open GitHub Releases
+            </a>
+          ) : null}
+          <Button
+            variant="secondary"
+            disabled={updater.status === "checking" || updater.status === "downloading"}
+            onClick={() => void updater.checkForUpdates()}
+          >
+            {updater.status === "checking" ? "Checking…" : "Check for updates"}
+          </Button>
+          {updater.status === "available" || updater.status === "ready" ? (
+            <Button
+              variant="primary"
+              disabled={updater.status === "ready"}
+              onClick={() => void updater.installAndRestart()}
+            >
+              Install & restart
+            </Button>
+          ) : null}
+        </div>
+      </section>
 
       <section className="provider-card">
         <h2>Connect via MCP (Claude Code / Codex)</h2>

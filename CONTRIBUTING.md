@@ -59,4 +59,4 @@ To try the matrix without publishing, use **Actions → Release → Run workflow
 
 Keep `pyproject.toml`, `src/research_loop/__init__.py`, `desktop/package.json`, `desktop/src-tauri/Cargo.toml`, and `desktop/src-tauri/tauri.conf.json` on the same version as the tag.
 
-Optional Tauri updater signing uses the `UPDATE_KEY` and `UPDATE_KEY_PASSWORD` repository secrets plus `plugins.updater.pubkey` in `tauri.conf.json`. If neither half is set, signing is skipped and the unsigned installers still ship.
+Optional Tauri updater signing uses the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets plus a real `plugins.updater.pubkey` in `tauri.conf.json`. If neither half is set, signing is skipped and the unsigned installers still ship. Setup steps: [`docs/RELEASING.md`](docs/RELEASING.md).
