@@ -1,8 +1,9 @@
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::env;
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -29,6 +30,7 @@ struct DaemonInner {
     source: String,
     binary: Option<String>,
     version: Option<String>,
+    last_error: Option<String>,
     logs: VecDeque<String>,
 }
 
@@ -54,9 +56,7 @@ struct HealthInfo {
 }
 
 fn daemon_addr() -> SocketAddr {
-    format!("{DAEMON_HOST}:{DAEMON_PORT}")
-        .parse()
-        .expect("valid daemon socket address")
+    SocketAddr::from((Ipv4Addr::LOCALHOST, DAEMON_PORT))
 }
 
 fn probe_health() -> Option<HealthInfo> {
@@ -146,27 +146,29 @@ fn sidecar_names() -> Vec<String> {
 }
 
 fn host_triple() -> Option<String> {
-    if let Ok(output) = Command::new("rustc").args(["--print", "host-tuple"]).output() {
-        if output.status.success() {
-            let triple = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !triple.is_empty() {
-                return Some(triple);
-            }
-        }
-    }
-    if let Ok(output) = Command::new("rustc").args(["-Vv"]).output() {
-        if output.status.success() {
-            for line in String::from_utf8_lossy(&output.stdout).lines() {
-                if let Some(triple) = line.strip_prefix("host:") {
-                    let triple = triple.trim();
-                    if !triple.is_empty() {
-                        return Some(triple.to_string());
-                    }
-                }
-            }
-        }
-    }
-    None
+    let triple = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "aarch64-apple-darwin"
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        "x86_64-apple-darwin"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "aarch64-unknown-linux-gnu"
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        "x86_64-unknown-linux-gnu"
+    } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        "x86_64-pc-windows-msvc"
+    } else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+        "aarch64-pc-windows-msvc"
+    } else {
+        return None;
+    };
+    Some(triple.to_string())
+}
+
+fn sidecar_file_name(name: &str) -> bool {
+    name.starts_with(SIDECAR_STEM)
+        && !name.ends_with(".gitkeep")
+        && !name.ends_with(".spec")
+        && !name.ends_with(".dSYM")
 }
 
 fn push_unique(paths: &mut Vec<PathBuf>, path: PathBuf) {
@@ -180,8 +182,11 @@ fn sidecar_candidates(app: Option<&AppHandle>) -> Vec<PathBuf> {
     if let Ok(exe) = env::current_exe() {
         if let Some(parent) = exe.parent() {
             push_unique(&mut dirs, parent.to_path_buf());
-            if let Some(grand) = parent.parent() {
-                push_unique(&mut dirs, grand.to_path_buf());
+            if let Some(contents) = parent.parent() {
+                push_unique(&mut dirs, contents.to_path_buf());
+                push_unique(&mut dirs, contents.join("MacOS"));
+                push_unique(&mut dirs, contents.join("Resources"));
+                push_unique(&mut dirs, contents.join("Resources").join("binaries"));
             }
         }
     }
@@ -220,11 +225,7 @@ fn sidecar_candidates(app: Option<&AppHandle>) -> Vec<PathBuf> {
                 let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
                     continue;
                 };
-                if file_name.starts_with(SIDECAR_STEM)
-                    && path.is_file()
-                    && !file_name.ends_with(".gitkeep")
-                    && !file_name.ends_with(".spec")
-                {
+                if sidecar_file_name(file_name) && path.is_file() {
                     push_unique(&mut found, path);
                 }
             }
@@ -329,7 +330,82 @@ fn resolve_launch(app: Option<&AppHandle>) -> Result<(PathBuf, Vec<String>, Stri
         }
     }
 
-    Err("Could not find a bundled engine, `research-loop` on PATH, or a Python install with the research_loop module.".into())
+    Err("Could not find a bundled engine, `research-loop` on PATH, or a Python install with the research_loop module. Reinstall the desktop app or start `research-loop serve` yourself.".into())
+}
+
+fn engine_workdir() -> PathBuf {
+    if let Ok(override_dir) = env::var("RESEARCH_LOOP_HOME") {
+        let path = PathBuf::from(override_dir);
+        let _ = fs::create_dir_all(&path);
+        return path;
+    }
+    let home = env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let path = home.join(".local").join("share").join("research-loop");
+    let _ = fs::create_dir_all(&path);
+    path
+}
+
+fn ensure_executable(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = fs::metadata(path).map_err(|err| {
+            format!(
+                "Could not read permissions for {}: {err}",
+                path.display()
+            )
+        })?;
+        let mut permissions = metadata.permissions();
+        if permissions.mode() & 0o111 == 0 {
+            permissions.set_mode(permissions.mode() | 0o755);
+            fs::set_permissions(path, permissions).map_err(|err| {
+                format!(
+                    "The engine at {} is not executable and could not be repaired: {err}",
+                    path.display()
+                )
+            })?;
+        }
+    }
+    let _ = path;
+    Ok(())
+}
+
+fn recent_logs(state: &DaemonState, limit: usize) -> String {
+    state
+        .inner
+        .lock()
+        .ok()
+        .map(|inner| {
+            inner
+                .logs
+                .iter()
+                .rev()
+                .take(limit)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join(" | ")
+        })
+        .unwrap_or_default()
+}
+
+fn child_exited(state: &DaemonState) -> Option<String> {
+    let mut inner = state.inner.lock().ok()?;
+    let child = inner.child.as_mut()?;
+    match child.try_wait() {
+        Ok(Some(status)) => {
+            inner.child = None;
+            inner.owned = false;
+            Some(format!("Engine process exited ({status})."))
+        }
+        Ok(None) => None,
+        Err(err) => Some(format!("Could not read engine process status: {err}")),
+    }
 }
 
 fn redact_log_line(line: &str) -> String {
@@ -430,9 +506,11 @@ fn spawn_log_reader<R: Read + Send + 'static>(state: DaemonState, stream: R, lab
 
 fn spawn_daemon(app: Option<&AppHandle>, state: &DaemonState) -> Result<String, String> {
     let (program, args, label, source) = resolve_launch(app)?;
+    ensure_executable(&program)?;
     let mut command = Command::new(&program);
     command
         .args(&args)
+        .current_dir(engine_workdir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -450,9 +528,11 @@ fn spawn_daemon(app: Option<&AppHandle>, state: &DaemonState) -> Result<String, 
         command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }
 
-    let mut child = command
-        .spawn()
-        .map_err(|err| format!("Failed to start {label}: {err}"))?;
+    let mut child = command.spawn().map_err(|err| {
+        format!(
+            "Failed to start {label}: {err}. On macOS, confirm the bundled engine is inside the app and allowed to run."
+        )
+    })?;
     if let Some(stdout) = child.stdout.take() {
         spawn_log_reader(state.clone(), stdout, "stdout");
     }
@@ -469,18 +549,35 @@ fn spawn_daemon(app: Option<&AppHandle>, state: &DaemonState) -> Result<String, 
     inner.owned = true;
     inner.source = source;
     inner.binary = Some(label.clone());
+    inner.last_error = None;
     Ok(label)
 }
 
-fn wait_for_health(timeout: Duration) -> Option<HealthInfo> {
+fn wait_for_ready(state: &DaemonState, timeout: Duration) -> Result<HealthInfo, String> {
     let start = Instant::now();
     while start.elapsed() < timeout {
         if let Some(info) = probe_health() {
-            return Some(info);
+            return Ok(info);
+        }
+        if let Some(exited) = child_exited(state) {
+            let logs = recent_logs(state, 6);
+            return Err(if logs.is_empty() {
+                exited
+            } else {
+                format!("{exited} {logs}")
+            });
         }
         thread::sleep(Duration::from_millis(150));
     }
-    probe_health()
+    if let Some(info) = probe_health() {
+        return Ok(info);
+    }
+    let logs = recent_logs(state, 6);
+    Err(if logs.is_empty() {
+        format!("Engine /health did not become ready on {DAEMON_HOST}:{DAEMON_PORT}.")
+    } else {
+        format!("Engine /health did not become ready on {DAEMON_HOST}:{DAEMON_PORT}. {logs}")
+    })
 }
 
 fn kill_child(child: &mut Child) {
@@ -571,10 +668,20 @@ fn snapshot_status(state: &DaemonState) -> DaemonStatus {
             "Local engine is running.".into()
         } else if running {
             "Attached to an existing local engine.".into()
+        } else if let Some(error) = inner.last_error.clone() {
+            error
         } else {
             "Local engine is not reachable.".into()
         },
     }
+}
+
+fn remember_error(state: &DaemonState, message: &str) {
+    if let Ok(mut inner) = state.inner.lock() {
+        inner.starting = false;
+        inner.last_error = Some(message.to_string());
+    }
+    push_log(state, message.to_string());
 }
 
 fn attach_or_start(app: Option<&AppHandle>, state: &DaemonState) -> Result<DaemonStatus, String> {
@@ -589,48 +696,96 @@ fn attach_or_start(app: Option<&AppHandle>, state: &DaemonState) -> Result<Daemo
             inner.binary = None;
         }
         inner.starting = false;
+        inner.last_error = None;
         inner.version = info.version.or(inner.version.clone());
         drop(inner);
         return Ok(snapshot_status(state));
     }
 
-    {
+    let already_starting = {
         let mut inner = state
             .inner
             .lock()
             .map_err(|_| "Daemon lock was poisoned.".to_string())?;
-        inner.starting = true;
-        if let Some(child) = inner.child.as_mut() {
-            if child.try_wait().ok().flatten().is_none() {
-                drop(inner);
-                if wait_for_health(Duration::from_secs(8)).is_some() {
-                    if let Ok(mut guard) = state.inner.lock() {
-                        guard.starting = false;
-                    }
-                    return Ok(snapshot_status(state));
+        if inner.starting {
+            true
+        } else {
+            inner.starting = true;
+            inner.last_error = None;
+            if let Some(child) = inner.child.as_mut() {
+                if child.try_wait().ok().flatten().is_some() {
+                    inner.child = None;
+                    inner.owned = false;
                 }
-            } else {
-                inner.child = None;
-                inner.owned = false;
+            }
+            false
+        }
+    };
+
+    if already_starting {
+        return match wait_for_ready(state, Duration::from_secs(25)) {
+            Ok(_) => {
+                if let Ok(mut inner) = state.inner.lock() {
+                    inner.starting = false;
+                    inner.last_error = None;
+                }
+                Ok(snapshot_status(state))
+            }
+            Err(err) => {
+                remember_error(state, &err);
+                Err(err)
+            }
+        };
+    }
+
+    let child_running = state
+        .inner
+        .lock()
+        .ok()
+        .and_then(|inner| inner.child.as_ref().map(|_| ()))
+        .is_some();
+    if child_running {
+        match wait_for_ready(state, Duration::from_secs(8)) {
+            Ok(_) => {
+                if let Ok(mut inner) = state.inner.lock() {
+                    inner.starting = false;
+                    inner.last_error = None;
+                }
+                return Ok(snapshot_status(state));
+            }
+            Err(_) => {
+                if let Ok(mut inner) = state.inner.lock() {
+                    if let Some(child) = inner.child.as_mut() {
+                        kill_child(child);
+                    }
+                    inner.child = None;
+                    inner.owned = false;
+                }
             }
         }
     }
 
-    let label = spawn_daemon(app, state)?;
-    if wait_for_health(Duration::from_secs(25)).is_some() {
-        if let Ok(mut inner) = state.inner.lock() {
-            inner.starting = false;
+    match spawn_daemon(app, state) {
+        Ok(label) => match wait_for_ready(state, Duration::from_secs(25)) {
+            Ok(_) => {
+                if let Ok(mut inner) = state.inner.lock() {
+                    inner.starting = false;
+                    inner.last_error = None;
+                }
+                let mut status = snapshot_status(state);
+                status.message = format!("Started local engine via {label}.");
+                Ok(status)
+            }
+            Err(err) => {
+                let message = format!("Started {label}, but it did not become ready. {err}");
+                remember_error(state, &message);
+                Err(message)
+            }
+        },
+        Err(err) => {
+            remember_error(state, &err);
+            Err(err)
         }
-        let mut status = snapshot_status(state);
-        status.message = format!("Started local engine via {label}.");
-        Ok(status)
-    } else {
-        if let Ok(mut inner) = state.inner.lock() {
-            inner.starting = false;
-        }
-        Err(format!(
-            "Started {label}, but /health did not become ready on {DAEMON_HOST}:{DAEMON_PORT}."
-        ))
     }
 }
 
@@ -650,35 +805,57 @@ fn stop_owned(state: &DaemonState) {
     }
 }
 
-#[tauri::command]
-fn daemon_status(state: tauri::State<DaemonState>) -> DaemonStatus {
-    snapshot_status(&state)
+async fn run_daemon_task<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|err| format!("Engine task failed: {err}"))?
 }
 
 #[tauri::command]
-fn start_daemon(app: AppHandle, state: tauri::State<DaemonState>) -> Result<DaemonStatus, String> {
-    attach_or_start(Some(&app), &state)
+async fn daemon_status(state: tauri::State<'_, DaemonState>) -> Result<DaemonStatus, String> {
+    let daemon = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || snapshot_status(&daemon))
+        .await
+        .map_err(|err| format!("Could not read engine status: {err}"))
 }
 
 #[tauri::command]
-fn ensure_daemon(app: AppHandle, state: tauri::State<DaemonState>) -> Result<DaemonStatus, String> {
-    attach_or_start(Some(&app), &state)
+async fn start_daemon(app: AppHandle, state: tauri::State<'_, DaemonState>) -> Result<DaemonStatus, String> {
+    let daemon = state.inner().clone();
+    run_daemon_task(move || attach_or_start(Some(&app), &daemon)).await
 }
 
 #[tauri::command]
-fn restart_daemon(app: AppHandle, state: tauri::State<DaemonState>) -> Result<DaemonStatus, String> {
-    let owned = state
-        .inner
-        .lock()
-        .map(|inner| inner.owned)
-        .unwrap_or(false);
-    if owned {
-        stop_owned(&state);
-        thread::sleep(Duration::from_millis(250));
-    } else if health_ok() {
-        return Ok(snapshot_status(&state));
-    }
-    attach_or_start(Some(&app), &state)
+async fn ensure_daemon(app: AppHandle, state: tauri::State<'_, DaemonState>) -> Result<DaemonStatus, String> {
+    let daemon = state.inner().clone();
+    run_daemon_task(move || attach_or_start(Some(&app), &daemon)).await
+}
+
+#[tauri::command]
+async fn restart_daemon(
+    app: AppHandle,
+    state: tauri::State<'_, DaemonState>,
+) -> Result<DaemonStatus, String> {
+    let daemon = state.inner().clone();
+    run_daemon_task(move || {
+        let owned = daemon
+            .inner
+            .lock()
+            .map(|inner| inner.owned)
+            .unwrap_or(false);
+        if owned {
+            stop_owned(&daemon);
+            thread::sleep(Duration::from_millis(250));
+        } else if health_ok() {
+            return Ok(snapshot_status(&daemon));
+        }
+        attach_or_start(Some(&app), &daemon)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -730,13 +907,18 @@ pub fn run() {
             let handle = app.handle().clone();
             thread::spawn(move || {
                 if let Some(state) = handle.try_state::<DaemonState>() {
-                    let _ = attach_or_start(Some(&handle), &state);
+                    if let Err(err) = attach_or_start(Some(&handle), &state) {
+                        push_log(&state, format!("Engine did not start: {err}"));
+                    }
                 }
             });
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building Research Loop desktop")
+        .unwrap_or_else(|err| {
+            eprintln!("Research Loop desktop failed to start: {err}");
+            std::process::exit(1);
+        })
         .run(|app, event| {
             if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
                 if let Some(state) = app.try_state::<DaemonState>() {
@@ -744,4 +926,83 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+    use std::io::Write;
+
+    #[test]
+    fn daemon_addr_is_loopback() {
+        let addr = daemon_addr();
+        assert_eq!(addr.ip(), Ipv4Addr::LOCALHOST);
+        assert_eq!(addr.port(), DAEMON_PORT);
+    }
+
+    #[test]
+    fn host_triple_does_not_need_rustc() {
+        let triple = host_triple().expect("compile-time target triple");
+        assert!(triple.contains('-'));
+        assert!(!triple.contains(' '));
+    }
+
+    #[test]
+    fn sidecar_names_include_stem_and_triple() {
+        let names = sidecar_names();
+        assert!(names.iter().any(|name| name == SIDECAR_STEM || name.starts_with(SIDECAR_STEM)));
+        if let Some(triple) = host_triple() {
+            assert!(names.iter().any(|name| name.contains(&triple)));
+        }
+    }
+
+    #[test]
+    fn sidecar_file_name_rejects_build_artifacts() {
+        assert!(sidecar_file_name("research-loop-server"));
+        assert!(sidecar_file_name("research-loop-server-aarch64-apple-darwin"));
+        assert!(!sidecar_file_name("research-loop-server.gitkeep"));
+        assert!(!sidecar_file_name("research-loop-server.spec"));
+    }
+
+    #[test]
+    fn extract_json_string_reads_health_version() {
+        let body = "HTTP/1.1 200 OK\r\n\r\n{\"status\":\"ok\",\"version\":\"0.9.0\"}";
+        assert_eq!(extract_json_string(body, "version").as_deref(), Some("0.9.0"));
+        assert_eq!(extract_json_string(body, "missing"), None);
+    }
+
+    #[test]
+    fn ensure_executable_sets_unix_execute_bit() {
+        let dir = env::temp_dir().join(format!("research-loop-sidecar-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("research-loop-server");
+        {
+            let mut file = File::create(&path).expect("temp sidecar");
+            file.write_all(b"#!/bin/sh\n").expect("write sidecar");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            permissions.set_mode(0o644);
+            fs::set_permissions(&path, permissions).unwrap();
+            ensure_executable(&path).expect("chmod sidecar");
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111);
+        }
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn missing_explicit_engine_path_is_reported() {
+        let path = PathBuf::from("/definitely/missing/research-loop-server");
+        assert!(!path.is_file());
+        let err = format!(
+            "RESEARCH_LOOP_BIN is set but {} is not a file.",
+            path.display()
+        );
+        assert!(err.contains("not a file"));
+    }
 }

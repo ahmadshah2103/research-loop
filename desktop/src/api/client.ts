@@ -281,11 +281,11 @@ export class PreviewClient implements ResearchLoopApi {
   async validateKeys(input: SaveKeysRequest): Promise<KeyValidationResult> {
     const cleaned = input.api_keys.map((key) => key.trim()).filter(Boolean);
     return {
-      ok: cleaned.length > 0,
+      ok: false,
       provider: input.provider,
       checked: cleaned.length,
-      error: cleaned.length ? null : "Paste at least one key.",
-      results: cleaned.map(() => ({ ok: true, detail: "Preview mode skips live key checks." })),
+      error: "Preview mode cannot validate or use API keys. Connect the local engine first.",
+      results: [],
     };
   }
 

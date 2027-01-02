@@ -4,6 +4,10 @@ All notable changes to `research-loop` are documented here.
 
 ## Unreleased
 
+- Keep a fresh desktop install empty: no seeded preview projects, metrics, or fake API keys.
+- Stop falling back to a mock run when the local engine is missing; starting without an API key is blocked and never ticks tokens.
+- Make **Use live daemon** crash-safe on macOS with async sidecar startup, bundle path checks, executable-bit repair, ad-hoc sidecar signing, and on-screen diagnostics.
+
 ## 0.9.0 — 2027-01-02
 
 - Redesign the desktop UI around Vercel’s Geist Design System, including Geist / Geist Mono type, light and dark tokens, and a geometric Research Loop mark for the app, favicon, and Tauri icons.

@@ -20,7 +20,7 @@ sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
 
 ## Frontend only (browser)
 
-Useful while iterating on the UI. If the daemon is not running, the app opens **Preview with sample data**.
+Useful while iterating on the UI. If the daemon is not running, the app stays empty and asks you to connect the local engine. An explicit preview never loads sample projects or fake token counts.
 
 ```bash
 cd desktop
